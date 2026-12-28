@@ -19,6 +19,12 @@ local Settings = {
 	Height = 0,
 	AimHeight = 1,
 
+	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
+	AttackMode = "Orbit",
+	OrbitSpeed = 14,       -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
+	OrbitRadius = 7,       -- Bán kính vòng xoay (studs)
+	OrbitHeightBoost = 1.2,-- Độ nâng thêm khi xoay quanh mục tiêu
+
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
 	RetreatHeight = 180,   -- Độ cao bay lên khi rút lui
@@ -65,6 +71,7 @@ local ChaseStartTime = 0
 local TargetLastHealth = math.huge
 local TargetHealthConn
 local BlacklistedTargets = {}
+local OrbitAngle = 0
 
 -- DMG Counter & Kill/Coin Stats
 local Stats = {
@@ -110,8 +117,10 @@ local function Tween(object, properties, duration)
 end
 
 -- ==========================================
--- GUI ROOT
+-- GUI ROOT (THU NHỎ 50% SO VỚI BẢN TRƯỚC)
 -- ==========================================
+local GUI_SCALE = 0.5
+
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "HHBD_FlySystem"
 ScreenGui.ResetOnSpawn = false
@@ -120,86 +129,86 @@ ScreenGui.DisplayOrder = 100
 ScreenGui.Parent = PlayerGui
 
 -- MAIN PANEL
-local PANEL_OPEN_SIZE = UDim2.fromOffset(355, 510)
-local PANEL_CLOSED_SIZE = UDim2.fromOffset(300, 380)
+local PANEL_OPEN_SIZE = UDim2.fromOffset(math.floor(355 * GUI_SCALE), math.floor(510 * GUI_SCALE))   -- 177 x 255
+local PANEL_CLOSED_SIZE = UDim2.fromOffset(math.floor(300 * GUI_SCALE), math.floor(380 * GUI_SCALE)) -- 150 x 190
 
 local Main = Instance.new("Frame")
 Main.Size = PANEL_OPEN_SIZE
-Main.Position = UDim2.new(0.5, -177, 0.5, -255)
+Main.Position = UDim2.new(0.5, -math.floor(PANEL_OPEN_SIZE.X.Offset / 2), 0.5, -math.floor(PANEL_OPEN_SIZE.Y.Offset / 2))
 Main.BackgroundColor3 = COLORS.Background
 Main.BorderSizePixel = 0
 Main.Visible = true
 Main.ClipsDescendants = true
 Main.Parent = ScreenGui
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
 
 local Stroke = Instance.new("UIStroke")
 Stroke.Color = COLORS.Neon
-Stroke.Thickness = 1.8
+Stroke.Thickness = 1.2
 Stroke.Transparency = 0.15
 Stroke.Parent = Main
 
 -- HEADER
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 58)
+Header.Size = UDim2.new(1, 0, 0, 30)
 Header.BackgroundColor3 = COLORS.Panel
 Header.BorderSizePixel = 0
 Header.Parent = Main
 
 local HeaderTitle = Instance.new("TextLabel")
-HeaderTitle.Size = UDim2.new(1, -64, 1, 0)
-HeaderTitle.Position = UDim2.fromOffset(14, 0)
+HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
+HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY SYSTEM V4.1"
+HeaderTitle.Text = "HHBD / FLY V4.1"
 HeaderTitle.TextColor3 = COLORS.Neon
-HeaderTitle.TextSize = 17
+HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
 HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
 HeaderTitle.Parent = Header
 
 local Close = Instance.new("TextButton")
-Close.Size = UDim2.fromOffset(38, 38)
-Close.Position = UDim2.new(1, -48, 0, 10)
+Close.Size = UDim2.fromOffset(22, 22)
+Close.Position = UDim2.new(1, -26, 0.5, -11)
 Close.BackgroundColor3 = COLORS.Red
 Close.Text = "×"
 Close.TextColor3 = COLORS.White
-Close.TextSize = 26
+Close.TextSize = 16
 Close.Font = Enum.Font.GothamBold
 Close.Parent = Header
-Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 6)
 
 -- STATUS
 local Status = Instance.new("TextLabel")
-Status.Size = UDim2.new(1, -24, 0, 28)
-Status.Position = UDim2.fromOffset(12, 62)
+Status.Size = UDim2.new(1, -12, 0, 16)
+Status.Position = UDim2.fromOffset(6, 32)
 Status.BackgroundTransparency = 1
-Status.Text = "● SYSTEM READY"
+Status.Text = "● READY"
 Status.TextColor3 = COLORS.Green
-Status.TextSize = 12
+Status.TextSize = 8
 Status.Font = Enum.Font.GothamBold
 Status.TextXAlignment = Enum.TextXAlignment.Left
 Status.Parent = Main
 
 -- CONTENT SCROLL
 local Content = Instance.new("ScrollingFrame")
-Content.Size = UDim2.new(1, -16, 1, -100)
-Content.Position = UDim2.fromOffset(8, 92)
+Content.Size = UDim2.new(1, -8, 1, -54)
+Content.Position = UDim2.fromOffset(4, 50)
 Content.BackgroundTransparency = 1
 Content.BorderSizePixel = 0
-Content.ScrollBarThickness = 5
+Content.ScrollBarThickness = 3
 Content.ScrollBarImageColor3 = COLORS.Neon
 Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
 Content.CanvasSize = UDim2.new(0, 0, 0, 0)
 Content.Parent = Main
 
 local ListLayout = Instance.new("UIListLayout")
-ListLayout.Padding = UDim.new(0, 9)
+ListLayout.Padding = UDim.new(0, 5)
 ListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
 ListLayout.Parent = Content
 
 local UIPadding = Instance.new("UIPadding")
-UIPadding.PaddingBottom = UDim.new(0, 14)
+UIPadding.PaddingBottom = UDim.new(0, 8)
 UIPadding.Parent = Content
 
 -- ==========================================
@@ -207,98 +216,93 @@ UIPadding.Parent = Content
 -- ==========================================
 local STATS_GUI_SCALE = 0.8
 local STATS_GUI_SIZE = UDim2.fromOffset(
-	math.floor(PANEL_OPEN_SIZE.X.Offset * STATS_GUI_SCALE), -- 284
-	math.floor(PANEL_OPEN_SIZE.Y.Offset * STATS_GUI_SCALE)  -- 408
+	math.floor(PANEL_OPEN_SIZE.X.Offset * STATS_GUI_SCALE), -- 141
+	math.floor(PANEL_OPEN_SIZE.Y.Offset * STATS_GUI_SCALE)  -- 204
 )
 
 local StatsGuiFrame = Instance.new("Frame")
 StatsGuiFrame.Name = "AFK_Stats_GUI"
 StatsGuiFrame.Size = STATS_GUI_SIZE
-StatsGuiFrame.Position = UDim2.new(0.76, 0, 0.22, 0)
+StatsGuiFrame.Position = UDim2.new(0.72, 0, 0.22, 0)
 StatsGuiFrame.BackgroundColor3 = COLORS.Background
 StatsGuiFrame.BorderSizePixel = 0
 StatsGuiFrame.Visible = false
 StatsGuiFrame.ClipsDescendants = true
 StatsGuiFrame.Parent = ScreenGui
-Instance.new("UICorner", StatsGuiFrame).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", StatsGuiFrame).CornerRadius = UDim.new(0, 9)
 
 local StatsGuiStroke = Instance.new("UIStroke")
 StatsGuiStroke.Color = COLORS.Neon
-StatsGuiStroke.Thickness = 1.6
+StatsGuiStroke.Thickness = 1.1
 StatsGuiStroke.Transparency = 0.2
 StatsGuiStroke.Parent = StatsGuiFrame
 
 local StatsHeader = Instance.new("Frame")
-StatsHeader.Size = UDim2.new(1, 0, 0, 46)
+StatsHeader.Size = UDim2.new(1, 0, 0, 26)
 StatsHeader.BackgroundColor3 = COLORS.Panel
 StatsHeader.BorderSizePixel = 0
 StatsHeader.Parent = StatsGuiFrame
 
 local StatsHeaderTitle = Instance.new("TextLabel")
-StatsHeaderTitle.Size = UDim2.new(1, -50, 1, 0)
-StatsHeaderTitle.Position = UDim2.fromOffset(12, 0)
+StatsHeaderTitle.Size = UDim2.new(1, -30, 1, 0)
+StatsHeaderTitle.Position = UDim2.fromOffset(7, 0)
 StatsHeaderTitle.BackgroundTransparency = 1
-StatsHeaderTitle.Text = "GUI CHỈ SỐ / AFK"
+StatsHeaderTitle.Text = "CHỈ SỐ AFK"
 StatsHeaderTitle.TextColor3 = COLORS.Neon
-StatsHeaderTitle.TextSize = 14
+StatsHeaderTitle.TextSize = 9
 StatsHeaderTitle.Font = Enum.Font.GothamBlack
 StatsHeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
 StatsHeaderTitle.Parent = StatsHeader
 
 local StatsHideBtn = Instance.new("TextButton")
-StatsHideBtn.Size = UDim2.fromOffset(30, 30)
-StatsHideBtn.Position = UDim2.new(1, -38, 0, 8)
+StatsHideBtn.Size = UDim2.fromOffset(18, 18)
+StatsHideBtn.Position = UDim2.new(1, -22, 0.5, -9)
 StatsHideBtn.BackgroundColor3 = COLORS.Red
 StatsHideBtn.Text = "×"
 StatsHideBtn.TextColor3 = COLORS.White
-StatsHideBtn.TextSize = 20
+StatsHideBtn.TextSize = 13
 StatsHideBtn.Font = Enum.Font.GothamBold
 StatsHideBtn.Parent = StatsHeader
-Instance.new("UICorner", StatsHideBtn).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", StatsHideBtn).CornerRadius = UDim.new(0, 5)
 
 local StatsBody = Instance.new("Frame")
-StatsBody.Size = UDim2.new(1, -20, 1, -60)
-StatsBody.Position = UDim2.fromOffset(10, 54)
+StatsBody.Size = UDim2.new(1, -10, 1, -32)
+StatsBody.Position = UDim2.fromOffset(5, 29)
 StatsBody.BackgroundTransparency = 1
 StatsBody.Parent = StatsGuiFrame
 
 local StatsBodyLayout = Instance.new("UIListLayout")
-StatsBodyLayout.Padding = UDim.new(0, 8)
+StatsBodyLayout.Padding = UDim.new(0, 4)
 StatsBodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
 StatsBodyLayout.Parent = StatsBody
 
 local function CreateStatCard(title, order)
 	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 58)
+	card.Size = UDim2.new(1, 0, 0, 30)
 	card.BackgroundColor3 = COLORS.Panel
 	card.BorderSizePixel = 0
 	card.LayoutOrder = order
 	card.Parent = StatsBody
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 9)
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = COLORS.Gray
-	stroke.Transparency = 0.65
-	stroke.Parent = card
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 6)
 
 	local lblTitle = Instance.new("TextLabel")
-	lblTitle.Size = UDim2.new(1, -16, 0, 18)
-	lblTitle.Position = UDim2.fromOffset(10, 6)
+	lblTitle.Size = UDim2.new(1, -8, 0, 10)
+	lblTitle.Position = UDim2.fromOffset(5, 2)
 	lblTitle.BackgroundTransparency = 1
 	lblTitle.Text = title
 	lblTitle.TextColor3 = COLORS.Gray
-	lblTitle.TextSize = 10
+	lblTitle.TextSize = 7
 	lblTitle.Font = Enum.Font.GothamBold
 	lblTitle.TextXAlignment = Enum.TextXAlignment.Left
 	lblTitle.Parent = card
 
 	local lblValue = Instance.new("TextLabel")
-	lblValue.Size = UDim2.new(1, -16, 0, 26)
-	lblValue.Position = UDim2.fromOffset(10, 24)
+	lblValue.Size = UDim2.new(1, -8, 0, 15)
+	lblValue.Position = UDim2.fromOffset(5, 12)
 	lblValue.BackgroundTransparency = 1
 	lblValue.Text = "-"
 	lblValue.TextColor3 = COLORS.White
-	lblValue.TextSize = 15
+	lblValue.TextSize = 10
 	lblValue.Font = Enum.Font.GothamBlack
 	lblValue.TextXAlignment = Enum.TextXAlignment.Left
 	lblValue.Parent = card
@@ -306,11 +310,11 @@ local function CreateStatCard(title, order)
 	return lblValue
 end
 
-local StatComboVal = CreateStatCard("DMG COMBO (3S)", 1)
+local StatComboVal = CreateStatCard("COMBO (3S)", 1)
 local StatTotalDmgVal = CreateStatCard("TOTAL DMG", 2)
 local StatKillsVal = CreateStatCard("KILLS", 3)
 local StatCoinsVal = CreateStatCard("COINS", 4)
-local StatRewardTimerVal = CreateStatCard("NEXT AFK REWARD", 5)
+local StatRewardTimerVal = CreateStatCard("NEXT REWARD", 5)
 
 local function SetStatsGuiVisible(visible)
 	if visible then
@@ -427,7 +431,7 @@ local function SetAntiAFK(enabled)
 		IdledConn = Player.Idled:Connect(function()
 			VirtualUser:CaptureController()
 			VirtualUser:ClickButton2(Vector2.new())
-			Status.Text = "● ANTI-AFK: PREVENTED 20M KICK"
+			Status.Text = "● ANTI-AFK: OK"
 			Status.TextColor3 = COLORS.Green
 		end)
 	end
@@ -443,7 +447,7 @@ local function OnAFKRewardTick()
 	-- Ví dụ hook nhận thưởng của game:
 	-- local rem = game:GetService("ReplicatedStorage"):FindFirstChild("ClaimAFKReward")
 	-- if rem then rem:FireServer() end
-	Status.Text = "● AFK REWARDS: TICK CHECKED"
+	Status.Text = "● AFK REWARD TICK"
 	Status.TextColor3 = COLORS.Neon
 end
 
@@ -460,7 +464,7 @@ local function RefreshAFKStatsUI()
 
 	if AFKStatsLabel then
 		AFKStatsLabel.Text = string.format(
-			"DMG COMBO: %s  |  KILLS: %s  |  COINS: %d",
+			"C:%s K:%s $:%d",
 			comboText,
 			killText,
 			Stats.Coins
@@ -481,7 +485,7 @@ local function RefreshAFKStatsUI()
 			StatRewardTimerVal.Text = string.format("%.1fs", remain)
 			StatRewardTimerVal.TextColor3 = COLORS.Green
 		else
-			StatRewardTimerVal.Text = "WAIT AFK MODE"
+			StatRewardTimerVal.Text = "WAIT AFK"
 			StatRewardTimerVal.TextColor3 = COLORS.Amber
 		end
 	else
@@ -510,7 +514,7 @@ local function RegisterKill(playerObj)
 	Stats.Kills += 1
 	Stats.Coins += Settings.CoinsPerKill
 	RefreshAFKStatsUI()
-	Status.Text = string.format("● KILL +1 (+%d COINS) | TOTAL: %d", Settings.CoinsPerKill, Stats.Kills)
+	Status.Text = string.format("● KILL +1 (%d)", Stats.Kills)
 	Status.TextColor3 = COLORS.Green
 end
 
@@ -525,11 +529,11 @@ end
 
 local function CreateSectionHeader(titleText)
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -14, 0, 22)
+	lbl.Size = UDim2.new(1, -6, 0, 14)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = titleText
 	lbl.TextColor3 = COLORS.Neon
-	lbl.TextSize = 11
+	lbl.TextSize = 8
 	lbl.Font = Enum.Font.GothamBlack
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.LayoutOrder = NextOrder()
@@ -543,8 +547,8 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	local enabled = defaultEnabled == true
 	States[key] = enabled
 
-	local widthOffset = isSubItem and -26 or -10
-	local height = isSubItem and 38 or 46
+	local widthOffset = isSubItem and -12 or -4
+	local height = isSubItem and 22 or 26
 
 	local Button = Instance.new("TextButton")
 	Button.Size = UDim2.new(1, widthOffset, 0, height)
@@ -553,7 +557,7 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	Button.AutoButtonColor = false
 	Button.LayoutOrder = NextOrder()
 	Button.Parent = Content
-	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 9)
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 6)
 
 	local ButtonStroke = Instance.new("UIStroke")
 	ButtonStroke.Color = enabled and COLORS.Neon or COLORS.Gray
@@ -561,12 +565,12 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	ButtonStroke.Parent = Button
 
 	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.65, 0, 1, 0)
-	Label.Position = UDim2.fromOffset(isSubItem and 16 or 14, 0)
+	Label.Size = UDim2.new(0.62, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(isSubItem and 8 or 7, 0)
 	Label.BackgroundTransparency = 1
 	Label.Text = isSubItem and ("↳ " .. name) or name
 	Label.TextColor3 = isSubItem and COLORS.Gray or COLORS.White
-	Label.TextSize = isSubItem and 12 or 14
+	Label.TextSize = isSubItem and 8 or 9
 	Label.Font = Enum.Font.GothamBold
 	Label.TextXAlignment = Enum.TextXAlignment.Left
 	Label.Parent = Button
@@ -576,15 +580,15 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	end
 
 	local Indicator = Instance.new("TextLabel")
-	Indicator.Size = UDim2.new(0, isSubItem and 62 or 72, 0, isSubItem and 24 or 28)
-	Indicator.Position = UDim2.new(1, isSubItem and -72 or -84, 0.5, isSubItem and -12 or -14)
+	Indicator.Size = UDim2.new(0, isSubItem and 34 or 40, 0, isSubItem and 15 or 17)
+	Indicator.Position = UDim2.new(1, isSubItem and -38 or -44, 0.5, isSubItem and -7.5 or -8.5)
 	Indicator.BackgroundColor3 = enabled and COLORS.Green or COLORS.Red
 	Indicator.Text = enabled and "ON" or "OFF"
 	Indicator.TextColor3 = COLORS.White
-	Indicator.TextSize = isSubItem and 11 or 12
+	Indicator.TextSize = 8
 	Indicator.Font = Enum.Font.GothamBold
 	Indicator.Parent = Button
-	Instance.new("UICorner", Indicator).CornerRadius = UDim.new(0, 7)
+	Instance.new("UICorner", Indicator).CornerRadius = UDim.new(0, 5)
 
 	Buttons[key] = { Button = Button, Indicator = Indicator, Stroke = ButtonStroke, Label = Label }
 
@@ -608,10 +612,65 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 
 		RefreshAFKStatsUI()
 
-		Status.Text = isOn
-			and "● " .. string.upper(name) .. " ENABLED"
-			or "● " .. string.upper(name) .. " DISABLED"
+		Status.Text = isOn and ("● " .. key .. " ON") or ("● " .. key .. " OFF")
 		Status.TextColor3 = isOn and COLORS.Green or COLORS.Gray
+	end)
+
+	return Button
+end
+
+local function CreateAttackModeSelector()
+	local Button = Instance.new("TextButton")
+	Button.Size = UDim2.new(1, -4, 0, 26)
+	Button.BackgroundColor3 = COLORS.Panel
+	Button.Text = ""
+	Button.AutoButtonColor = false
+	Button.LayoutOrder = NextOrder()
+	Button.Parent = Content
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 6)
+
+	local ButtonStroke = Instance.new("UIStroke")
+	ButtonStroke.Color = COLORS.Neon
+	ButtonStroke.Transparency = 0.15
+	ButtonStroke.Parent = Button
+
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(0.45, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(7, 0)
+	Label.BackgroundTransparency = 1
+	Label.Text = "MODE"
+	Label.TextColor3 = COLORS.White
+	Label.TextSize = 9
+	Label.Font = Enum.Font.GothamBold
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.Parent = Button
+
+	local Indicator = Instance.new("TextLabel")
+	Indicator.Size = UDim2.new(0, 66, 0, 17)
+	Indicator.Position = UDim2.new(1, -70, 0.5, -8.5)
+	Indicator.BackgroundColor3 = COLORS.Neon
+	Indicator.Text = "ORBIT"
+	Indicator.TextColor3 = COLORS.Background
+	Indicator.TextSize = 8
+	Indicator.Font = Enum.Font.GothamBlack
+	Indicator.Parent = Button
+	Instance.new("UICorner", Indicator).CornerRadius = UDim.new(0, 5)
+
+	local function SyncModeUI()
+		local isOrbit = Settings.AttackMode == "Orbit"
+		Indicator.Text = isOrbit and "ORBIT" or "BEHIND"
+		Indicator.TextColor3 = isOrbit and COLORS.Background or COLORS.White
+		Tween(Indicator, { BackgroundColor3 = isOrbit and COLORS.Neon or COLORS.Amber })
+		Tween(ButtonStroke, { Color = isOrbit and COLORS.Neon or COLORS.Amber, Transparency = 0.15 })
+	end
+
+	SyncModeUI()
+
+	Button.Activated:Connect(function()
+		Settings.AttackMode = (Settings.AttackMode == "Orbit") and "Behind" or "Orbit"
+		SyncModeUI()
+		Status.Text = isOrbit and "● ORBIT" or "● BEHIND"
+		Status.TextColor3 = Settings.AttackMode == "Orbit" and COLORS.Neon or COLORS.Amber
 	end)
 
 	return Button
@@ -619,40 +678,35 @@ end
 
 local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix, onChanged)
 	local Row = Instance.new("Frame")
-	Row.Size = UDim2.new(1, -10, 0, 46)
+	Row.Size = UDim2.new(1, -4, 0, 26)
 	Row.BackgroundColor3 = COLORS.Panel
 	Row.BorderSizePixel = 0
 	Row.LayoutOrder = NextOrder()
 	Row.Parent = Content
-	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 10)
-
-	local RowStroke = Instance.new("UIStroke")
-	RowStroke.Color = COLORS.Gray
-	RowStroke.Transparency = 0.6
-	RowStroke.Parent = Row
+	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 6)
 
 	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.58, 0, 1, 0)
-	Label.Position = UDim2.fromOffset(14, 0)
+	Label.Size = UDim2.new(0.56, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(7, 0)
 	Label.BackgroundTransparency = 1
 	Label.Text = labelText
 	Label.TextColor3 = COLORS.White
-	Label.TextSize = 13
+	Label.TextSize = 8
 	Label.Font = Enum.Font.GothamBold
 	Label.TextXAlignment = Enum.TextXAlignment.Left
 	Label.Parent = Row
 
 	local Box = Instance.new("TextBox")
-	Box.Size = UDim2.new(0, 96, 0, 30)
-	Box.Position = UDim2.new(1, -108, 0.5, -15)
+	Box.Size = UDim2.new(0, 52, 0, 18)
+	Box.Position = UDim2.new(1, -56, 0.5, -9)
 	Box.BackgroundColor3 = COLORS.InputBG
 	Box.Text = tostring(defaultValue) .. (suffix or "")
 	Box.TextColor3 = COLORS.Neon
-	Box.TextSize = 13
+	Box.TextSize = 8
 	Box.Font = Enum.Font.GothamBold
 	Box.ClearTextOnFocus = true
 	Box.Parent = Row
-	Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 8)
+	Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 5)
 
 	Box.FocusLost:Connect(function()
 		local cleaned = Box.Text:gsub("%%", ""):gsub("%s+", "")
@@ -664,13 +718,13 @@ local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix
 		num = math.clamp(num, minVal, maxVal)
 		onChanged(num)
 		Box.Text = tostring(num) .. (suffix or "")
-		Status.Text = string.format("● %s = %s%s", string.upper(labelText), tostring(num), suffix or "")
+		Status.Text = string.format("● %s=%s", labelText, tostring(num))
 		Status.TextColor3 = COLORS.Neon
 	end)
 end
 
 -- COMBAT & FLY CONTROLS
-CreateSectionHeader("MAIN CONTROLS")
+CreateSectionHeader("MAIN")
 CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 	if not isOn then
 		States.Retreating = false
@@ -678,16 +732,17 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 		StallTimer = 0
 	end
 end)
-CreateButton("CAMERA LOCK", "Aim", false, false)
-CreateButton("AUTO SURVIVAL", "Survival", true, false, function(isOn)
+CreateAttackModeSelector()
+CreateButton("CAM LOCK", "Aim", false, false)
+CreateButton("SURVIVAL", "Survival", true, false, function(isOn)
 	if not isOn then States.Retreating = false end
 end)
-CreateButton("INTELLIGENT", "Intelligent", true, false, function(isOn)
+CreateButton("SMART", "Intelligent", true, false, function(isOn)
 	if isOn then ChaseStartTime = os.clock() end
 end)
 
 -- AFK CONTROLS & SUB-FEATURES
-CreateSectionHeader("AFK SYSTEM (NO 20M KICK)")
+CreateSectionHeader("AFK")
 CreateButton("AFK MODE", "AFK", false, false, function(isOn)
 	SetAntiAFK(isOn)
 	if not isOn and States.NoRender then
@@ -703,7 +758,7 @@ CreateButton("AFK MODE", "AFK", false, false, function(isOn)
 	end
 end)
 
-CreateButton("NO RENDER MAP", "NoRender", false, true, function(isOn)
+CreateButton("NO RENDER", "NoRender", false, true, function(isOn)
 	SetNoRender(isOn)
 end)
 
@@ -712,60 +767,61 @@ CreateButton("AFK REWARDS", "AFKRewards", false, true, function(isOn)
 	SetStatsGuiVisible(isOn)
 end)
 
-CreateButton("ESP PLAYER", "ESP", false, true, function(isOn)
+CreateButton("ESP", "ESP", false, true, function(isOn)
 	if not isOn then
 		ClearAllESP()
 	end
 end)
 
-CreateButton("DMG COUNTER (3S)", "DmgCounter", true, true, function(isOn)
+CreateButton("DMG 3S", "DmgCounter", true, true, function(isOn)
 	if not isOn then
 		Stats.DmgCombo = 0
 	end
 end)
 
-CreateButton("KILLED COUNTER (1=5C)", "KillCounter", true, true)
+CreateButton("KILLS", "KillCounter", true, true)
 
 -- AFK LIVE STATS BAR
 local StatsCard = Instance.new("Frame")
-StatsCard.Size = UDim2.new(1, -10, 0, 36)
+StatsCard.Size = UDim2.new(1, -4, 0, 22)
 StatsCard.BackgroundColor3 = COLORS.Panel
 StatsCard.BorderSizePixel = 0
 StatsCard.LayoutOrder = NextOrder()
 StatsCard.Parent = Content
-Instance.new("UICorner", StatsCard).CornerRadius = UDim.new(0, 9)
-
-local StatsStroke = Instance.new("UIStroke")
-StatsStroke.Color = COLORS.Neon
-StatsStroke.Transparency = 0.45
-StatsStroke.Parent = StatsCard
+Instance.new("UICorner", StatsCard).CornerRadius = UDim.new(0, 6)
 
 AFKStatsLabel = Instance.new("TextLabel")
-AFKStatsLabel.Size = UDim2.new(1, -14, 1, 0)
-AFKStatsLabel.Position = UDim2.fromOffset(7, 0)
+AFKStatsLabel.Size = UDim2.new(1, -6, 1, 0)
+AFKStatsLabel.Position = UDim2.fromOffset(3, 0)
 AFKStatsLabel.BackgroundTransparency = 1
 AFKStatsLabel.TextColor3 = COLORS.White
-AFKStatsLabel.TextSize = 11
+AFKStatsLabel.TextSize = 8
 AFKStatsLabel.Font = Enum.Font.GothamBold
 AFKStatsLabel.Parent = StatsCard
 RefreshAFKStatsUI()
 
 -- NUMERIC SETTINGS
-CreateSectionHeader("TUNING")
-CreateNumberInput("FLY SPEED", Settings.FlySpeed, 20, 600, "", function(v)
+CreateSectionHeader("TUNE")
+CreateNumberInput("SPEED", Settings.FlySpeed, 20, 600, "", function(v)
 	Settings.FlySpeed = v
 end)
-CreateNumberInput("RETREAT HP", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
+CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v)
+	Settings.OrbitSpeed = v
+end)
+CreateNumberInput("ORB RAD", Settings.OrbitRadius, 2, 35, "", function(v)
+	Settings.OrbitRadius = v
+end)
+CreateNumberInput("HP RET", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
 	Settings.RetreatHpRatio = v / 100
 	Settings.ResumeHpRatio = math.clamp(Settings.RetreatHpRatio + 0.30, Settings.RetreatHpRatio + 0.05, 1.0)
 end)
-CreateNumberInput("RETREAT HEIGHT", Settings.RetreatHeight, 20, 1000, "", function(v)
+CreateNumberInput("H RET", Settings.RetreatHeight, 20, 1000, "", function(v)
 	Settings.RetreatHeight = v
 end)
 
--- FLOATING BUTTON (ẢNH TRÒN BẬT/TẮT GUI)
+-- FLOATING BUTTON (ẢNH TRÒN BẬT/TẮT GUI - 50%)
 local OpenButton = Instance.new("ImageButton")
-OpenButton.Size = UDim2.fromOffset(64, 64)
+OpenButton.Size = UDim2.fromOffset(32, 32)
 OpenButton.Position = UDim2.new(0.03, 0, 0.45, 0)
 OpenButton.BackgroundColor3 = COLORS.Panel
 OpenButton.Image = OPEN_BUTTON_IMAGE
@@ -776,7 +832,7 @@ Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(1, 0)
 
 local OpenStroke = Instance.new("UIStroke")
 OpenStroke.Color = COLORS.Neon
-OpenStroke.Thickness = 2
+OpenStroke.Thickness = 1.4
 OpenStroke.Parent = OpenButton
 
 -- OPEN / CLOSE
@@ -788,11 +844,11 @@ local function SetPanel(visible)
 	if visible then
 		Main.Visible = true
 		Main.Size = PANEL_CLOSED_SIZE
-		Tween(Main, { Size = PANEL_OPEN_SIZE }, 0.3)
+		Tween(Main, { Size = PANEL_OPEN_SIZE }, 0.25)
 		Tween(OpenButton, { Rotation = 180 }, 0.2)
 	else
-		local animation = Tween(Main, { Size = PANEL_CLOSED_SIZE }, 0.2)
-		Tween(OpenButton, { Rotation = 0 }, 0.2)
+		local animation = Tween(Main, { Size = PANEL_CLOSED_SIZE }, 0.18)
+		Tween(OpenButton, { Rotation = 0 }, 0.18)
 		animation.Completed:Once(function()
 			if not isOpen then
 				Main.Visible = false
@@ -819,7 +875,7 @@ StatsHideBtn.Activated:Connect(function()
 	RefreshAFKStatsUI()
 end)
 
--- DRAG
+-- DRAG (KÉO MƯỢT CẢ CHUỘT & CẢM ỨNG, KẸP TRONG MÀN HÌNH)
 local function MakeDraggable(object, handle)
 	local dragging = false
 	local dragStart
@@ -840,12 +896,13 @@ local function MakeDraggable(object, handle)
 			or input.UserInputType == Enum.UserInputType.MouseMovement
 		) then
 			local delta = input.Position - dragStart
-			object.Position = UDim2.new(
-				startPosition.X.Scale,
-				startPosition.X.Offset + delta.X,
-				startPosition.Y.Scale,
-				startPosition.Y.Offset + delta.Y
-			)
+			local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+			local maxX = math.max(0, vp.X - object.AbsoluteSize.X)
+			local maxY = math.max(0, vp.Y - object.AbsoluteSize.Y)
+
+			local newX = math.clamp(startPosition.X.Scale * vp.X + startPosition.X.Offset + delta.X, 0, maxX)
+			local newY = math.clamp(startPosition.Y.Scale * vp.Y + startPosition.Y.Offset + delta.Y, 0, maxY)
+			object.Position = UDim2.fromOffset(newX, newY)
 		end
 	end)
 
@@ -970,7 +1027,7 @@ local function ResetIntelligentChase()
 	table.clear(BlacklistedTargets)
 	SetTarget(nil)
 	ChaseStartTime = os.clock()
-	Status.Text = "● INTELLIGENT RESET (NO DMG 20s)"
+	Status.Text = "● RESET 20S"
 	Status.TextColor3 = COLORS.Amber
 
 	local nextTarget = GetWeakestTarget(false)
@@ -990,7 +1047,7 @@ local function UpdateTarget()
 		end
 
 		if IsTargetTooHigh(tRoot) then
-			Status.Text = "● TARGET TOO HIGH (>2x) - SWITCHING"
+			Status.Text = "● HIGH >2X"
 			Status.TextColor3 = COLORS.Amber
 			BlacklistedTargets[Target] = os.clock() + 10
 			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
@@ -1086,7 +1143,7 @@ RunService.Heartbeat:Connect(function(dt)
 				SidestepDir = -SidestepDir
 				SidestepEndTime = now + Settings.SidestepDuration
 				StallTimer = 0
-				Status.Text = string.format("● OBSTACLE -> SIDESTEP %s", SidestepDir > 0 and "RIGHT" or "LEFT")
+				Status.Text = string.format("● SIDE %s", SidestepDir > 0 and "R" or "L")
 				Status.TextColor3 = COLORS.Amber
 			end
 		else
@@ -1102,12 +1159,12 @@ RunService.Heartbeat:Connect(function(dt)
 	if States.Survival then
 		if not States.Retreating and hpRatio < Settings.RetreatHpRatio then
 			States.Retreating = true
-			Status.Text = string.format("● LOW HP (%.0f%%) - RETREATING", hpRatio * 100)
+			Status.Text = string.format("● RET %.0f%%", hpRatio * 100)
 			Status.TextColor3 = COLORS.Amber
 		elseif States.Retreating and hpRatio >= Settings.ResumeHpRatio then
 			States.Retreating = false
 			ChaseStartTime = os.clock()
-			Status.Text = "● AUTO FLY ENABLED"
+			Status.Text = "● FLY ON"
 			Status.TextColor3 = COLORS.Green
 		end
 	else
@@ -1130,10 +1187,21 @@ RunService.Heartbeat:Connect(function(dt)
 	local _, _, targetRoot = GetCharacter(Target)
 	if not targetRoot then return end
 
-	local destination =
-		targetRoot.Position
-		- targetRoot.CFrame.LookVector * Settings.Distance
-		+ Vector3.new(0, Settings.Height, 0)
+	local destination
+	if Settings.AttackMode == "Orbit" then
+		OrbitAngle += Settings.OrbitSpeed * dt
+		local offset = Vector3.new(
+			math.cos(OrbitAngle) * Settings.OrbitRadius,
+			Settings.Height + Settings.OrbitHeightBoost,
+			math.sin(OrbitAngle) * Settings.OrbitRadius
+		)
+		destination = targetRoot.Position + offset
+	else
+		destination =
+			targetRoot.Position
+			- targetRoot.CFrame.LookVector * Settings.Distance
+			+ Vector3.new(0, Settings.Height, 0)
+	end
 
 	if now < SidestepEndTime then
 		local forward = (destination - root.Position)
