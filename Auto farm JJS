@@ -15,8 +15,8 @@ local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 160,
-	Distance = 2,
+	FlySpeed = 300,
+	Distance = 3,
 	Height = 0,
 	AimHeight = 1,
 
