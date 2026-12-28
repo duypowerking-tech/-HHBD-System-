@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V4.3 (FULL) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V4.5 (FULL) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -14,9 +14,9 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 local Settings = {
 	FlySpeed = 115,
 	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
-	EngageDistance = 20,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
+	EngageDistance = 28,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 2.5,
-	Height = 1,
+	Height = 3.5,
 	AimHeight = 2.4,
 
 	-- Pathfinding mượt (Smoothing + Lookahead + Deadband)
@@ -27,6 +27,14 @@ local Settings = {
 	PathAgentRadius = 2.5,
 	PathAgentHeight = 5,
 	PathWaypointSpacing = 14,
+
+	-- Né vật cản liên tục tới khi đi được
+	FrontProbeDist = 13,
+	SideProbeDist = 20,
+	EvadeSlideSpeed = 0.72,        -- Tỉ lệ đẩy ngang so với tốc độ hiện tại
+	EvadeClearConfirmTime = 0.22,  -- Phải thoáng liên tục bao lâu mới nhả né
+	MaxEvadeDuration = 4.5,        -- Giới hạn an toàn tránh kẹt vô hạn
+	EvadeRepathCooldown = 0.45,
 
 	-- Aim Lock: dự đoán nhẹ + làm mượt theo delta-time thực
 	AimLeadTime = 0.12,
@@ -41,7 +49,7 @@ local Settings = {
 	OrbitHeightBoost = 3.5,
 
 	-- Intelligent hunt rules
-	MaxHuntDistance = 1000,  -- Xa hơn 1000m -> đổi mục tiêu
+	MaxHuntDistance = 1000,  -- Xa hơn 1000m -> đổi mục tiêu (khi không ghim tay)
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
@@ -49,11 +57,10 @@ local Settings = {
 
 	-- Obstacle / Stall detection
 	StallSpeedThreshold = 16,
-	StallTriggerTime = 0.55,
-	SidestepDuration = 0.85,
+	StallTriggerTime = 0.45,
 	SidestepDistance = 14,
 
-	-- Height filter (mục tiêu cao hơn 2 lần cơ thể -> bỏ qua)
+	-- Height filter (mục tiêu cao hơn 2 lần cơ thể -> bỏ qua khi không ghim tay)
 	MaxHeightMultiplier = 2,
 
 	-- AFK Rewards interval (giây)
@@ -67,6 +74,7 @@ local Settings = {
 -- STATES
 local States = {
 	AutoFully = false,
+	ManualTarget = false,
 	Fly = false,
 	Aim = false,
 	Survival = true,
@@ -83,6 +91,7 @@ local States = {
 }
 
 local Target
+local ManualTargetUserId
 local TargetHealthConn
 local TargetDiedConn
 local OrbitAngle = 0
@@ -107,10 +116,12 @@ local Stats = {
 }
 local CountedDeadTargets = setmetatable({}, { __mode = "k" })
 
--- Stall / Sidestep state
+-- Stall / Persistent Evade state (khóa trái/phải tới khi thông)
 local StallTimer = 0
-local SidestepEndTime = 0
-local SidestepDir = 1
+local LockedEvadeDir = 0          -- -1: trái, 1: phải, 0: không né
+local EvadeStartTime = 0
+local EvadeClearTimer = 0
+local LastEvadeRepathTime = 0
 local LastRootPos
 
 -- AFK / ESP tracking
@@ -141,6 +152,13 @@ local RAINBOW_COLORS = {
 	Color3.fromRGB(165, 85, 255),
 	Color3.fromRGB(255, 65, 105)
 }
+
+local function ResetEvadeState()
+	LockedEvadeDir = 0
+	EvadeStartTime = 0
+	EvadeClearTimer = 0
+	StallTimer = 0
+end
 
 local function Tween(object, properties, duration, style, dir)
 	local tween = TweenService:Create(
@@ -305,7 +323,7 @@ local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY V4.3"
+HeaderTitle.Text = "HHBD / FLY V4.5"
 HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
@@ -605,7 +623,7 @@ local function ApplyESPForPlayer(p)
 		local dist = math.floor((head.Position - myRoot.Position).Magnitude)
 		distText = string.format(" [%dm]", dist)
 	end
-	local pinTag = isPinned and " [GHIM]" or ""
+	local pinTag = isPinned and (States.ManualTarget and " [LOCK]" or " [GHIM]") or ""
 	existing.TextLabel.Text = string.format("%s%s%s\nHP: %d/%d", p.Name, pinTag, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
 end
 
@@ -914,6 +932,7 @@ local function CreateAutoFullyButton()
 			SetStatsGuiVisible(true)
 			LastPathComputeTime = 0
 			LastPathGoalPos = nil
+			ResetEvadeState()
 			SmoothedAimCFrame = nil
 			lastAimClock = nil
 
@@ -928,6 +947,7 @@ local function CreateAutoFullyButton()
 			States.Aim = false
 			States.Retreating = false
 			CurrentMoveSpeed = 0
+			ResetEvadeState()
 			SmoothedAimCFrame = nil
 			lastAimClock = nil
 			SyncButtonVisual("Fly", false)
@@ -1054,8 +1074,7 @@ CreateAutoFullyButton()
 CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 	if not isOn then
 		States.Retreating = false
-		SidestepEndTime = 0
-		StallTimer = 0
+		ResetEvadeState()
 		CurrentMoveSpeed = 0
 		table.clear(Waypoints)
 		WaypointIndex = 1
@@ -1063,6 +1082,7 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 	else
 		LastPathComputeTime = 0
 		LastPathGoalPos = nil
+		ResetEvadeState()
 	end
 end)
 CreateAttackModeSelector()
@@ -1081,6 +1101,51 @@ CreateButton("SMART", "Intelligent", true, false, function(isOn)
 		LastPathGoalPos = nil
 	end
 end)
+
+-- TARGET PICKER (CHỌN 1 NGƯỜI TÙY THÍCH TRONG SERVER)
+CreateSectionHeader("TARGET")
+
+local SearchBox = Instance.new("TextBox")
+SearchBox.Size = UDim2.new(1, -4, 0, 22)
+SearchBox.BackgroundColor3 = COLORS.InputBG
+SearchBox.PlaceholderText = "Tìm tên..."
+SearchBox.PlaceholderColor3 = COLORS.Gray
+SearchBox.Text = ""
+SearchBox.TextColor3 = COLORS.White
+SearchBox.TextSize = 8
+SearchBox.Font = Enum.Font.GothamBold
+SearchBox.ClearTextOnFocus = false
+SearchBox.LayoutOrder = NextOrder()
+SearchBox.Parent = Content
+Instance.new("UICorner", SearchBox).CornerRadius = UDim.new(0, 6)
+
+local PlayerListFrame = Instance.new("ScrollingFrame")
+PlayerListFrame.Size = UDim2.new(1, -4, 0, 68)
+PlayerListFrame.BackgroundColor3 = COLORS.InputBG
+PlayerListFrame.BorderSizePixel = 0
+PlayerListFrame.ScrollBarThickness = 2
+PlayerListFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+PlayerListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayerListFrame.LayoutOrder = NextOrder()
+PlayerListFrame.Parent = Content
+Instance.new("UICorner", PlayerListFrame).CornerRadius = UDim.new(0, 6)
+
+local PlayerListLayout = Instance.new("UIListLayout")
+PlayerListLayout.Padding = UDim.new(0, 3)
+PlayerListLayout.Parent = PlayerListFrame
+
+local RebuildPlayerPicker
+
+local ClearPinBtn = Instance.new("TextButton")
+ClearPinBtn.Size = UDim2.new(1, -4, 0, 20)
+ClearPinBtn.BackgroundColor3 = COLORS.Panel
+ClearPinBtn.Text = "AUTO RANDOM (NHẢ GHIM)"
+ClearPinBtn.TextColor3 = COLORS.Neon
+ClearPinBtn.TextSize = 8
+ClearPinBtn.Font = Enum.Font.GothamBold
+ClearPinBtn.LayoutOrder = NextOrder()
+ClearPinBtn.Parent = Content
+Instance.new("UICorner", ClearPinBtn).CornerRadius = UDim.new(0, 6)
 
 -- AFK CONTROLS & SUB-FEATURES
 CreateSectionHeader("AFK")
@@ -1274,7 +1339,7 @@ MakeDraggable(StatsGuiFrame, StatsHeader)
 MakeDraggable(OpenButton, OpenButton)
 
 -- ==========================================
--- CHARACTER & TARGET LOGIC (CHỌN NGẪU NHIÊN + GHIM TỚI KHI CHẾT)
+-- CHARACTER & TARGET LOGIC (GHIM TAY + CHỌN NGẪU NHIÊN + GHIM TỚI KHI CHẾT)
 -- ==========================================
 local function GetCharacter(player)
 	if not player or not player.Parent then return end
@@ -1335,20 +1400,80 @@ local function ComputeAttackDestination(targetRoot)
 		+ Vector3.new(0, Settings.Height, 0)
 end
 
-local function HasClearLine(fromPos, toPos, ignoreChar)
-	local delta = toPos - fromPos
-	local dist = delta.Magnitude
-	if dist < 1 then return true end
-
+local function BuildRaycastParams(ignoreChar)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local filter = {}
 	if Player.Character then table.insert(filter, Player.Character) end
 	if ignoreChar then table.insert(filter, ignoreChar) end
 	params.FilterDescendantsInstances = filter
+	return params
+end
 
-	local hit = workspace:Raycast(fromPos, delta.Unit * dist, params)
+local function HasClearLine(fromPos, toPos, ignoreChar)
+	local delta = toPos - fromPos
+	local dist = delta.Magnitude
+	if dist < 1 then return true end
+	local hit = workspace:Raycast(fromPos, delta.Unit * dist, BuildRaycastParams(ignoreChar))
 	return hit == nil
+end
+
+local function ProbeFrontBlocked(originPos, moveDir, ignoreChar)
+	if moveDir.Magnitude < 0.05 then return false end
+	local dir = Vector3.new(moveDir.X, 0, moveDir.Z)
+	if dir.Magnitude < 0.05 then return false end
+	dir = dir.Unit
+
+	local params = BuildRaycastParams(ignoreChar)
+	local offsets = {
+		Vector3.new(0, 0, 0),
+		Vector3.new(0, 2.5, 0),
+		Vector3.new(0, -1.8, 0)
+	}
+	for _, off in ipairs(offsets) do
+		local hit = workspace:Raycast(originPos + off, dir * Settings.FrontProbeDist, params)
+		if hit then
+			return true
+		end
+	end
+	return false
+end
+
+local function ProbeSideClearance(originPos, moveDir, sideSign, ignoreChar)
+	local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+	if flatDir.Magnitude < 0.05 then flatDir = Vector3.new(0, 0, -1) end
+	flatDir = flatDir.Unit
+
+	local rightVec = flatDir:Cross(Vector3.new(0, 1, 0))
+	if rightVec.Magnitude < 0.05 then rightVec = Vector3.new(1, 0, 0) end
+	rightVec = rightVec.Unit * sideSign
+
+	local params = BuildRaycastParams(ignoreChar)
+	local rays = {
+		rightVec,
+		(rightVec + flatDir * 0.55).Unit,
+		(rightVec - flatDir * 0.25).Unit
+	}
+
+	local score = 0
+	for _, rDir in ipairs(rays) do
+		local hit = workspace:Raycast(originPos + Vector3.new(0, 0.5, 0), rDir * Settings.SideProbeDist, params)
+		if not hit then
+			score += Settings.SideProbeDist
+		else
+			score += hit.Distance
+		end
+	end
+	return score
+end
+
+local function ChooseBestEvadeDir(originPos, moveDir, ignoreChar)
+	local leftScore = ProbeSideClearance(originPos, moveDir, -1, ignoreChar)
+	local rightScore = ProbeSideClearance(originPos, moveDir, 1, ignoreChar)
+	if math.abs(leftScore - rightScore) < 2 then
+		return (LockedEvadeDir ~= 0) and LockedEvadeDir or 1
+	end
+	return (rightScore >= leftScore) and 1 or -1
 end
 
 local function SmoothWaypoints(rawPoints, originPos, targetChar)
@@ -1358,7 +1483,6 @@ local function SmoothWaypoints(rawPoints, originPos, targetChar)
 	end
 	if #pts <= 2 then return pts end
 
-	-- Cắt bớt waypoint trung gian nếu đường thẳng đã thoáng
 	local simplified = {}
 	local anchor = originPos
 	local i = 1
@@ -1422,6 +1546,7 @@ local function SetTarget(newTarget)
 		WaypointIndex = 1
 		LastPathComputeTime = 0
 		LastPathGoalPos = nil
+		ResetEvadeState()
 	end
 
 	if not newTarget then return end
@@ -1452,7 +1577,15 @@ local function SetTarget(newTarget)
 	end
 end
 
--- CHỌN NGẪU NHIÊN (KHÔNG ƯU TIÊN MÁU ÍT NHẤT)
+local function GetManualTarget()
+	if not States.ManualTarget or not ManualTargetUserId then return nil end
+	local p = Players:GetPlayerByUserId(ManualTargetUserId)
+	if not p or p == Player then return nil end
+	local _, hum, root = GetCharacter(p)
+	if not hum or not root then return nil end
+	return p
+end
+
 local function GetRandomTarget()
 	local candidates = {}
 
@@ -1471,8 +1604,26 @@ local function GetRandomTarget()
 	return candidates[math.random(1, #candidates)]
 end
 
--- CHỈ ĐỔI MỤC TIÊU KHI MỤC TIÊU HIỆN TẠI CHẾT / MẤT / QUÁ XA / QUÁ CAO
 local function UpdateTarget()
+	if States.ManualTarget then
+		local manual = GetManualTarget()
+		if manual then
+			if Target ~= manual then
+				SetTarget(manual)
+				Status.Text = "● LOCK: " .. manual.Name
+				Status.TextColor3 = COLORS.Red
+			end
+			return
+		else
+			States.ManualTarget = false
+			ManualTargetUserId = nil
+			SetTarget(nil)
+			if RebuildPlayerPicker then
+				RebuildPlayerPicker()
+			end
+		end
+	end
+
 	if Target then
 		local _, _, tRoot = GetCharacter(Target)
 		if not tRoot then
@@ -1497,6 +1648,70 @@ local function UpdateTarget()
 		end
 	end
 end
+
+RebuildPlayerPicker = function()
+	for _, child in ipairs(PlayerListFrame:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+
+	local filter = string.lower(SearchBox.Text)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= Player then
+			local hay = string.lower(p.DisplayName .. " " .. p.Name)
+			if filter == "" or string.find(hay, filter, 1, true) then
+				local isLocked = States.ManualTarget and ManualTargetUserId == p.UserId
+				local btn = Instance.new("TextButton")
+				btn.Size = UDim2.new(1, -4, 0, 20)
+				btn.BackgroundColor3 = isLocked and Color3.fromRGB(95, 22, 38) or COLORS.Panel
+				btn.Text = (isLocked and "★ " or "") .. p.Name
+				btn.TextColor3 = COLORS.White
+				btn.TextSize = 8
+				btn.Font = Enum.Font.GothamBold
+				btn.AutoButtonColor = false
+				btn.Parent = PlayerListFrame
+				Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+				btn.Activated:Connect(function()
+					States.ManualTarget = true
+					ManualTargetUserId = p.UserId
+					SetTarget(p)
+					LastPathComputeTime = 0
+					LastPathGoalPos = nil
+					ResetEvadeState()
+					Status.Text = "● LOCK: " .. p.Name
+					Status.TextColor3 = COLORS.Red
+					RebuildPlayerPicker()
+				end)
+			end
+		end
+	end
+end
+
+ClearPinBtn.Activated:Connect(function()
+	States.ManualTarget = false
+	ManualTargetUserId = nil
+	SetTarget(nil)
+	Status.Text = "● AUTO RANDOM"
+	Status.TextColor3 = COLORS.Green
+	RebuildPlayerPicker()
+end)
+
+SearchBox:GetPropertyChangedSignal("Text"):Connect(RebuildPlayerPicker)
+Players.PlayerAdded:Connect(RebuildPlayerPicker)
+Players.PlayerRemoving:Connect(function(p)
+	RemoveESPForPlayer(p)
+	if ManualTargetUserId == p.UserId then
+		States.ManualTarget = false
+		ManualTargetUserId = nil
+	end
+	if Target == p then
+		SetTarget(nil)
+	end
+	RebuildPlayerPicker()
+end)
+RebuildPlayerPicker()
 
 local function MoveTowards(root, destination, dt, lookAtPos, speedOverride, smoothAccel)
 	local direction = destination - root.Position
@@ -1523,13 +1738,6 @@ local function MoveTowards(root, destination, dt, lookAtPos, speedOverride, smoo
 		end
 	end
 end
-
-Players.PlayerRemoving:Connect(function(p)
-	RemoveESPForPlayer(p)
-	if Target == p then
-		SetTarget(nil)
-	end
-end)
 
 -- ==========================================
 -- UI EFFECT LOOP (CẦU VỒNG ĐỔI MÀU + PHÁT SÁNG + BÓNG LOÁNG)
@@ -1576,7 +1784,7 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- ==========================================
--- MAIN LOOP: SMOOTH PATHFIND APPROACH + FLY + ESP + AFK REWARDS
+-- MAIN LOOP: SMOOTH PATHFIND APPROACH + PERSISTENT EVADE + FLY + ESP + AFK
 -- ==========================================
 RunService.Heartbeat:Connect(function(dt)
 	local now = os.clock()
@@ -1606,36 +1814,17 @@ RunService.Heartbeat:Connect(function(dt)
 	if not character then
 		LastRootPos = nil
 		CurrentMoveSpeed = 0
+		ResetEvadeState()
 		return
 	end
 
 	if not States.Fly then
 		States.Retreating = false
-		StallTimer = 0
-		SidestepEndTime = 0
 		CurrentMoveSpeed = 0
+		ResetEvadeState()
 		LastRootPos = root.Position
 		return
 	end
-
-	-- Phát hiện bay chậm bất thường (chướng ngại vật)
-	if LastRootPos and dt > 0 then
-		local actualSpeed = (root.Position - LastRootPos).Magnitude / dt
-		if actualSpeed < Settings.StallSpeedThreshold then
-			StallTimer += dt
-			if StallTimer >= Settings.StallTriggerTime and now >= SidestepEndTime then
-				SidestepDir = -SidestepDir
-				SidestepEndTime = now + Settings.SidestepDuration
-				StallTimer = 0
-				LastPathComputeTime = 0
-				Status.Text = string.format("● SIDE %s", SidestepDir > 0 and "R" or "L")
-				Status.TextColor3 = COLORS.Amber
-			end
-		else
-			StallTimer = math.max(0, StallTimer - dt * 2)
-		end
-	end
-	LastRootPos = root.Position
 
 	-- Auto Survival
 	local maxHp = math.max(humanoid.MaxHealth, 1)
@@ -1644,6 +1833,7 @@ RunService.Heartbeat:Connect(function(dt)
 	if States.Survival then
 		if not States.Retreating and hpRatio < Settings.RetreatHpRatio then
 			States.Retreating = true
+			ResetEvadeState()
 			Status.Text = string.format("● RET %.0f%%", hpRatio * 100)
 			Status.TextColor3 = COLORS.Amber
 		elseif States.Retreating and hpRatio >= Settings.ResumeHpRatio then
@@ -1662,14 +1852,21 @@ RunService.Heartbeat:Connect(function(dt)
 			root.Position.Z
 		)
 		MoveTowards(root, retreatDestination, dt, nil, Settings.FlySpeed, true)
+		LastRootPos = root.Position
 		return
 	end
 
 	UpdateTarget()
-	if not Target then return end
+	if not Target then
+		LastRootPos = root.Position
+		return
+	end
 
 	local targetChar, _, targetRoot = GetCharacter(Target)
-	if not targetRoot then return end
+	if not targetRoot then
+		LastRootPos = root.Position
+		return
+	end
 
 	local distToTarget = (targetRoot.Position - root.Position).Magnitude
 
@@ -1695,39 +1892,87 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 
-		if now < SidestepEndTime then
-			local dir = (navGoal - root.Position)
-			if dir.Magnitude > 0.01 then
-				local rightVec = dir.Unit:Cross(Vector3.new(0, 1, 0))
-				if rightVec.Magnitude > 0.01 then
-					navGoal += rightVec.Unit * (SidestepDir * Settings.SidestepDistance * 0.5)
+		local moveDir = navGoal - root.Position
+		local frontBlocked = ProbeFrontBlocked(root.Position, moveDir, targetChar)
+
+		-- Phát hiện khựng tốc độ -> kích hoạt khóa hướng né trái/phải
+		if LastRootPos and dt > 0 then
+			local actualSpeed = (root.Position - LastRootPos).Magnitude / dt
+			if actualSpeed < Settings.StallSpeedThreshold then
+				StallTimer += dt
+			else
+				StallTimer = math.max(0, StallTimer - dt * 2)
+			end
+		end
+
+		if LockedEvadeDir == 0 and (frontBlocked or StallTimer >= Settings.StallTriggerTime) then
+			LockedEvadeDir = ChooseBestEvadeDir(root.Position, moveDir, targetChar)
+			EvadeStartTime = now
+			EvadeClearTimer = 0
+			StallTimer = 0
+		end
+
+		if LockedEvadeDir ~= 0 then
+			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+			if flatDir.Magnitude < 0.05 then flatDir = Vector3.new(0, 0, -1) end
+			flatDir = flatDir.Unit
+
+			local rightVec = flatDir:Cross(Vector3.new(0, 1, 0))
+			if rightVec.Magnitude < 0.05 then rightVec = Vector3.new(1, 0, 0) end
+			rightVec = rightVec.Unit
+
+			-- Kiểm tra xem phía trước đã thực sự thông chưa để nhả hướng né
+			local stillBlocked = ProbeFrontBlocked(root.Position, flatDir, targetChar)
+			if not stillBlocked then
+				EvadeClearTimer += dt
+			else
+				EvadeClearTimer = 0
+			end
+
+			local elapsedEvade = now - EvadeStartTime
+			if EvadeClearTimer >= Settings.EvadeClearConfirmTime or elapsedEvade >= Settings.MaxEvadeDuration then
+				local prevDir = LockedEvadeDir
+				ResetEvadeState()
+				table.clear(Waypoints)
+				WaypointIndex = 1
+				if (now - LastEvadeRepathTime) >= Settings.EvadeRepathCooldown then
+					LastEvadeRepathTime = now
+					LastPathComputeTime = now
+					RequestPathTo(root.Position, targetRoot.Position, targetChar)
 				end
+				if elapsedEvade >= Settings.MaxEvadeDuration then
+					LockedEvadeDir = -prevDir
+					EvadeStartTime = now
+				end
+			else
+				local slideGoal = root.Position
+					+ rightVec * (LockedEvadeDir * Settings.SidestepDistance * 1.4)
+					+ flatDir * (Settings.ApproachSpeed * Settings.EvadeSlideSpeed * 0.45)
+					+ Vector3.new(0, 1.5, 0)
+				MoveTowards(root, slideGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 1.15, true)
+				Status.Text = string.format("● EVADE %s", LockedEvadeDir > 0 and "RIGHT" or "LEFT")
+				Status.TextColor3 = COLORS.Amber
+				LastRootPos = root.Position
+				return
 			end
 		end
 
 		MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
 		Status.Text = "● PATH SMOOTH"
 		Status.TextColor3 = COLORS.Neon
+		LastRootPos = root.Position
 		return
 	end
+
+	ResetEvadeState()
 
 	-- Vào vùng tấn công: Orbit (ưu tiên) hoặc Behind
 	if Settings.AttackMode == "Orbit" then
 		OrbitAngle += Settings.OrbitSpeed * dt
 	end
 	local destination = ComputeAttackDestination(targetRoot)
-
-	if now < SidestepEndTime then
-		local forward = (destination - root.Position)
-		if forward.Magnitude > 0.01 then
-			local rightVec = forward.Unit:Cross(Vector3.new(0, 1, 0))
-			if rightVec.Magnitude > 0.01 then
-				destination += rightVec.Unit * (SidestepDir * Settings.SidestepDistance) + Vector3.new(0, 6, 0)
-			end
-		end
-	end
-
 	MoveTowards(root, destination, dt, targetRoot.Position, Settings.FlySpeed, false)
+	LastRootPos = root.Position
 end)
 
 -- CAMERA LOCK (PREDICTIVE + SMOOTH CLAMPED TURN)
@@ -1786,4 +2031,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V4.3 LOADED")
+print("HHBD DANIEL SYSTEM V4.5 LOADED")
