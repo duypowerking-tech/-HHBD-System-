@@ -11,6 +11,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 -- THAY ASSET ID ẢNH SAU KHI UPLOAD LÊN ROBLOX STUDIO
 local OPEN_BUTTON_IMAGE = "rbxassetid://YOUR_IMAGE_ASSET_ID_HERE"
+local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
@@ -21,9 +22,9 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 14,       -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
-	OrbitRadius = 7,       -- Bán kính vòng xoay (studs)
-	OrbitHeightBoost = 1.2,-- Độ nâng thêm khi xoay quanh mục tiêu
+	OrbitSpeed = 14,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
+	OrbitRadius = 7,        -- Bán kính vòng xoay (studs)
+	OrbitHeightBoost = 1.2, -- Độ nâng thêm khi xoay quanh mục tiêu
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
@@ -95,31 +96,86 @@ local ESPObjects = {} -- [Player] = { Highlight = ..., Billboard = ... }
 local LastAFKRewardTime = 0
 
 local COLORS = {
-	Background = Color3.fromRGB(15, 17, 26),
-	Panel = Color3.fromRGB(25, 28, 42),
-	InputBG = Color3.fromRGB(19, 22, 34),
-	Neon = Color3.fromRGB(0, 210, 255),
-	Green = Color3.fromRGB(30, 200, 130),
-	Red = Color3.fromRGB(220, 65, 85),
-	White = Color3.fromRGB(240, 245, 255),
-	Gray = Color3.fromRGB(115, 125, 145),
-	Amber = Color3.fromRGB(245, 175, 45)
+	Background = Color3.fromRGB(12, 15, 25),
+	Panel = Color3.fromRGB(22, 27, 44),
+	InputBG = Color3.fromRGB(16, 20, 34),
+	Neon = Color3.fromRGB(0, 220, 255),
+	NeonPurple = Color3.fromRGB(168, 85, 247),
+	NeonPink = Color3.fromRGB(236, 72, 153),
+	Green = Color3.fromRGB(30, 215, 140),
+	Red = Color3.fromRGB(235, 68, 92),
+	White = Color3.fromRGB(242, 247, 255),
+	Gray = Color3.fromRGB(120, 132, 156),
+	Amber = Color3.fromRGB(250, 180, 48)
 }
 
-local function Tween(object, properties, duration)
+local function Tween(object, properties, duration, style, dir)
 	local tween = TweenService:Create(
 		object,
-		TweenInfo.new(duration or 0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+		TweenInfo.new(
+			duration or 0.22,
+			style or Enum.EasingStyle.Quint,
+			dir or Enum.EasingDirection.Out
+		),
 		properties
 	)
 	tween:Play()
 	return tween
 end
 
+local function AddNeonGradient(stroke, colorA, colorB, colorC)
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, colorA or COLORS.Neon),
+		ColorSequenceKeypoint.new(0.5, colorB or COLORS.NeonPurple),
+		ColorSequenceKeypoint.new(1, colorC or COLORS.NeonPink)
+	})
+	grad.Parent = stroke
+	return grad
+end
+
+local function AddGlowShadow(parent, cornerRadius, color, spread, transparency)
+	local shadow = Instance.new("ImageLabel")
+	shadow.Name = "NeonGlow"
+	shadow.BackgroundTransparency = 1
+	shadow.Image = SOFT_SHADOW_IMAGE
+	shadow.ImageColor3 = color or COLORS.Neon
+	shadow.ImageTransparency = transparency or 0.68
+	shadow.ScaleType = Enum.ScaleType.Slice
+	shadow.SliceCenter = Rect.new(10, 10, 118, 118)
+	shadow.Size = UDim2.new(1, (spread or 14) * 2, 1, (spread or 14) * 2)
+	shadow.Position = UDim2.fromOffset(-(spread or 14), -(spread or 14))
+	shadow.ZIndex = (parent.ZIndex or 1) - 1
+	shadow.Parent = parent
+	if cornerRadius then
+		Instance.new("UICorner", shadow).CornerRadius = cornerRadius
+	end
+	return shadow
+end
+
+local function TriggerButtonPulse(button, color)
+	local ring = Instance.new("Frame")
+	ring.AnchorPoint = Vector2.new(0.5, 0.5)
+	ring.Position = UDim2.fromScale(0.5, 0.5)
+	ring.Size = UDim2.fromScale(0.85, 0.65)
+	ring.BackgroundColor3 = color or COLORS.Neon
+	ring.BackgroundTransparency = 0.65
+	ring.BorderSizePixel = 0
+	ring.ZIndex = button.ZIndex + 2
+	ring.Parent = button
+	Instance.new("UICorner", ring).CornerRadius = UDim.new(0, 8)
+
+	local anim = Tween(ring, { Size = UDim2.fromScale(1.06, 1.25), BackgroundTransparency = 1 }, 0.32, Enum.EasingStyle.Quad)
+	anim.Completed:Once(function()
+		ring:Destroy()
+	end)
+end
+
 -- ==========================================
 -- GUI ROOT (THU NHỎ 50% SO VỚI BẢN TRƯỚC)
 -- ==========================================
 local GUI_SCALE = 0.5
+local animatedGradients = {}
 
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "HHBD_FlySystem"
@@ -138,15 +194,27 @@ Main.Position = UDim2.new(0.5, -math.floor(PANEL_OPEN_SIZE.X.Offset / 2), 0.5, -
 Main.BackgroundColor3 = COLORS.Background
 Main.BorderSizePixel = 0
 Main.Visible = true
-Main.ClipsDescendants = true
+Main.ClipsDescendants = false
 Main.Parent = ScreenGui
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
 
+local MainBgGrad = Instance.new("UIGradient")
+MainBgGrad.Rotation = 135
+MainBgGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 26, 46)),
+	ColorSequenceKeypoint.new(0.55, COLORS.Background),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(28, 16, 44))
+})
+MainBgGrad.Parent = Main
+
+local MainGlow = AddGlowShadow(Main, UDim.new(0, 14), COLORS.Neon, 12, 0.72)
+
 local Stroke = Instance.new("UIStroke")
-Stroke.Color = COLORS.Neon
-Stroke.Thickness = 1.2
-Stroke.Transparency = 0.15
+Stroke.Color = COLORS.White
+Stroke.Thickness = 1.4
+Stroke.Transparency = 0.1
 Stroke.Parent = Main
+table.insert(animatedGradients, AddNeonGradient(Stroke))
 
 -- HEADER
 local Header = Instance.new("Frame")
@@ -154,13 +222,29 @@ Header.Size = UDim2.new(1, 0, 0, 30)
 Header.BackgroundColor3 = COLORS.Panel
 Header.BorderSizePixel = 0
 Header.Parent = Main
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 10)
+
+local HeaderGrad = Instance.new("UIGradient")
+HeaderGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 175, 235)),
+	ColorSequenceKeypoint.new(0.6, COLORS.Panel),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(110, 45, 185))
+})
+HeaderGrad.Parent = Header
+
+local HeaderAccent = Instance.new("Frame")
+HeaderAccent.Size = UDim2.new(1, 0, 0, 1)
+HeaderAccent.Position = UDim2.new(0, 0, 1, -1)
+HeaderAccent.BackgroundColor3 = COLORS.Neon
+HeaderAccent.BorderSizePixel = 0
+HeaderAccent.Parent = Header
 
 local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
 HeaderTitle.Text = "HHBD / FLY V4.1"
-HeaderTitle.TextColor3 = COLORS.Neon
+HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
 HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
@@ -174,8 +258,12 @@ Close.Text = "×"
 Close.TextColor3 = COLORS.White
 Close.TextSize = 16
 Close.Font = Enum.Font.GothamBold
+Close.AutoButtonColor = false
 Close.Parent = Header
 Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 6)
+
+Close.MouseEnter:Connect(function() Tween(Close, { Size = UDim2.fromOffset(24, 24) }, 0.14) end)
+Close.MouseLeave:Connect(function() Tween(Close, { Size = UDim2.fromOffset(22, 22) }, 0.14) end)
 
 -- STATUS
 local Status = Instance.new("TextLabel")
@@ -227,21 +315,25 @@ StatsGuiFrame.Position = UDim2.new(0.72, 0, 0.22, 0)
 StatsGuiFrame.BackgroundColor3 = COLORS.Background
 StatsGuiFrame.BorderSizePixel = 0
 StatsGuiFrame.Visible = false
-StatsGuiFrame.ClipsDescendants = true
+StatsGuiFrame.ClipsDescendants = false
 StatsGuiFrame.Parent = ScreenGui
 Instance.new("UICorner", StatsGuiFrame).CornerRadius = UDim.new(0, 9)
 
+local StatsGlow = AddGlowShadow(StatsGuiFrame, UDim.new(0, 12), COLORS.NeonPurple, 10, 0.72)
+
 local StatsGuiStroke = Instance.new("UIStroke")
-StatsGuiStroke.Color = COLORS.Neon
-StatsGuiStroke.Thickness = 1.1
-StatsGuiStroke.Transparency = 0.2
+StatsGuiStroke.Color = COLORS.White
+StatsGuiStroke.Thickness = 1.2
+StatsGuiStroke.Transparency = 0.12
 StatsGuiStroke.Parent = StatsGuiFrame
+table.insert(animatedGradients, AddNeonGradient(StatsGuiStroke, COLORS.NeonPurple, COLORS.Neon, COLORS.Green))
 
 local StatsHeader = Instance.new("Frame")
 StatsHeader.Size = UDim2.new(1, 0, 0, 26)
 StatsHeader.BackgroundColor3 = COLORS.Panel
 StatsHeader.BorderSizePixel = 0
 StatsHeader.Parent = StatsGuiFrame
+Instance.new("UICorner", StatsHeader).CornerRadius = UDim.new(0, 9)
 
 local StatsHeaderTitle = Instance.new("TextLabel")
 StatsHeaderTitle.Size = UDim2.new(1, -30, 1, 0)
@@ -262,6 +354,7 @@ StatsHideBtn.Text = "×"
 StatsHideBtn.TextColor3 = COLORS.White
 StatsHideBtn.TextSize = 13
 StatsHideBtn.Font = Enum.Font.GothamBold
+StatsHideBtn.AutoButtonColor = false
 StatsHideBtn.Parent = StatsHeader
 Instance.new("UICorner", StatsHideBtn).CornerRadius = UDim.new(0, 5)
 
@@ -284,6 +377,12 @@ local function CreateStatCard(title, order)
 	card.LayoutOrder = order
 	card.Parent = StatsBody
 	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 6)
+
+	local cardStroke = Instance.new("UIStroke")
+	cardStroke.Color = COLORS.Neon
+	cardStroke.Thickness = 0.7
+	cardStroke.Transparency = 0.72
+	cardStroke.Parent = card
 
 	local lblTitle = Instance.new("TextLabel")
 	lblTitle.Size = UDim2.new(1, -8, 0, 10)
@@ -320,15 +419,16 @@ local function SetStatsGuiVisible(visible)
 	if visible then
 		StatsGuiFrame.Visible = true
 		StatsGuiFrame.Size = UDim2.fromOffset(
-			math.floor(STATS_GUI_SIZE.X.Offset * 0.85),
-			math.floor(STATS_GUI_SIZE.Y.Offset * 0.85)
+			math.floor(STATS_GUI_SIZE.X.Offset * 0.75),
+			math.floor(STATS_GUI_SIZE.Y.Offset * 0.75)
 		)
-		Tween(StatsGuiFrame, { Size = STATS_GUI_SIZE }, 0.22)
+		Tween(StatsGuiFrame, { Size = STATS_GUI_SIZE }, 0.25, Enum.EasingStyle.Back)
+		Tween(StatsGlow, { ImageTransparency = 0.55 }, 0.25)
 	else
 		local anim = Tween(StatsGuiFrame, {
 			Size = UDim2.fromOffset(
-				math.floor(STATS_GUI_SIZE.X.Offset * 0.85),
-				math.floor(STATS_GUI_SIZE.Y.Offset * 0.85)
+				math.floor(STATS_GUI_SIZE.X.Offset * 0.75),
+				math.floor(STATS_GUI_SIZE.Y.Offset * 0.75)
 			)
 		}, 0.16)
 		anim.Completed:Once(function()
@@ -449,6 +549,7 @@ local function OnAFKRewardTick()
 	-- if rem then rem:FireServer() end
 	Status.Text = "● AFK REWARD TICK"
 	Status.TextColor3 = COLORS.Neon
+	TriggerButtonPulse(StatsGuiFrame, COLORS.Green)
 end
 
 -- ==========================================
@@ -561,7 +662,7 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 
 	local ButtonStroke = Instance.new("UIStroke")
 	ButtonStroke.Color = enabled and COLORS.Neon or COLORS.Gray
-	ButtonStroke.Transparency = enabled and 0.15 or 0.65
+	ButtonStroke.Transparency = enabled and 0.12 or 0.65
 	ButtonStroke.Parent = Button
 
 	local Label = Instance.new("TextLabel")
@@ -592,6 +693,20 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 
 	Buttons[key] = { Button = Button, Indicator = Indicator, Stroke = ButtonStroke, Label = Label }
 
+	Button.MouseEnter:Connect(function()
+		Tween(ButtonStroke, { Transparency = 0.05, Thickness = 1.35 }, 0.15)
+		Tween(Button, { BackgroundColor3 = Color3.fromRGB(32, 39, 62) }, 0.15)
+	end)
+
+	Button.MouseLeave:Connect(function()
+		local isOn = States[key]
+		Tween(ButtonStroke, {
+			Transparency = isOn and 0.12 or 0.65,
+			Thickness = 1
+		}, 0.15)
+		Tween(Button, { BackgroundColor3 = isSubItem and COLORS.InputBG or COLORS.Panel }, 0.15)
+	end)
+
 	Button.Activated:Connect(function()
 		States[key] = not States[key]
 		local isOn = States[key]
@@ -600,11 +715,13 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 		Tween(Indicator, { BackgroundColor3 = isOn and COLORS.Green or COLORS.Red })
 		Tween(ButtonStroke, {
 			Color = isOn and COLORS.Neon or COLORS.Gray,
-			Transparency = isOn and 0.15 or 0.65
+			Transparency = isOn and 0.12 or 0.65
 		})
 		if isSubItem then
 			Label.TextColor3 = isOn and COLORS.White or COLORS.Gray
 		end
+
+		TriggerButtonPulse(Button, isOn and COLORS.Neon or COLORS.Red)
 
 		if onToggle then
 			onToggle(isOn)
@@ -631,7 +748,7 @@ local function CreateAttackModeSelector()
 
 	local ButtonStroke = Instance.new("UIStroke")
 	ButtonStroke.Color = COLORS.Neon
-	ButtonStroke.Transparency = 0.15
+	ButtonStroke.Transparency = 0.12
 	ButtonStroke.Parent = Button
 
 	local Label = Instance.new("TextLabel")
@@ -661,16 +778,18 @@ local function CreateAttackModeSelector()
 		Indicator.Text = isOrbit and "ORBIT" or "BEHIND"
 		Indicator.TextColor3 = isOrbit and COLORS.Background or COLORS.White
 		Tween(Indicator, { BackgroundColor3 = isOrbit and COLORS.Neon or COLORS.Amber })
-		Tween(ButtonStroke, { Color = isOrbit and COLORS.Neon or COLORS.Amber, Transparency = 0.15 })
+		Tween(ButtonStroke, { Color = isOrbit and COLORS.Neon or COLORS.Amber, Transparency = 0.12 })
 	end
 
 	SyncModeUI()
 
 	Button.Activated:Connect(function()
 		Settings.AttackMode = (Settings.AttackMode == "Orbit") and "Behind" or "Orbit"
+		local isOrbit = Settings.AttackMode == "Orbit"
 		SyncModeUI()
+		TriggerButtonPulse(Button, isOrbit and COLORS.Neon or COLORS.Amber)
 		Status.Text = isOrbit and "● ORBIT" or "● BEHIND"
-		Status.TextColor3 = Settings.AttackMode == "Orbit" and COLORS.Neon or COLORS.Amber
+		Status.TextColor3 = isOrbit and COLORS.Neon or COLORS.Amber
 	end)
 
 	return Button
@@ -830,10 +949,13 @@ OpenButton.AutoButtonColor = false
 OpenButton.Parent = ScreenGui
 Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(1, 0)
 
+local OpenGlow = AddGlowShadow(OpenButton, UDim.new(1, 0), COLORS.Neon, 8, 0.65)
+
 local OpenStroke = Instance.new("UIStroke")
-OpenStroke.Color = COLORS.Neon
-OpenStroke.Thickness = 1.4
+OpenStroke.Color = COLORS.White
+OpenStroke.Thickness = 1.6
 OpenStroke.Parent = OpenButton
+table.insert(animatedGradients, AddNeonGradient(OpenStroke))
 
 -- OPEN / CLOSE
 local isOpen = true
@@ -844,10 +966,12 @@ local function SetPanel(visible)
 	if visible then
 		Main.Visible = true
 		Main.Size = PANEL_CLOSED_SIZE
-		Tween(Main, { Size = PANEL_OPEN_SIZE }, 0.25)
+		Tween(Main, { Size = PANEL_OPEN_SIZE }, 0.28, Enum.EasingStyle.Back)
+		Tween(MainGlow, { ImageTransparency = 0.62 }, 0.28)
 		Tween(OpenButton, { Rotation = 180 }, 0.2)
 	else
 		local animation = Tween(Main, { Size = PANEL_CLOSED_SIZE }, 0.18)
+		Tween(MainGlow, { ImageTransparency = 0.92 }, 0.18)
 		Tween(OpenButton, { Rotation = 0 }, 0.18)
 		animation.Completed:Once(function()
 			if not isOpen then
@@ -1088,6 +1212,20 @@ local function MoveTowards(root, destination, dt, lookAtPos)
 end
 
 Players.PlayerRemoving:Connect(RemoveESPForPlayer)
+
+-- ==========================================
+-- UI EFFECT LOOP (XOAY GRADIENT NEON & PULSE)
+-- ==========================================
+local gradAngle = 0
+RunService.RenderStepped:Connect(function(dt)
+	gradAngle = (gradAngle + dt * 115) % 360
+	for _, grad in ipairs(animatedGradients) do
+		grad.Rotation = gradAngle
+	end
+	local breathe = 0.60 + math.sin(os.clock() * 3.2) * 0.14
+	MainGlow.ImageTransparency = breathe
+	OpenGlow.ImageTransparency = breathe - 0.04
+end)
 
 -- ==========================================
 -- MAIN LOOP: FLY + ESP + AFK REWARDS + DMG COMBO TIMEOUT
