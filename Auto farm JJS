@@ -10,7 +10,7 @@ local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
 -- THAY ASSET ID ẢNH SAU KHI UPLOAD LÊN ROBLOX STUDIO
-local OPEN_BUTTON_IMAGE = "rbxassetid://120128321821151"
+local OPEN_BUTTON_IMAGE = "rbxassetid://YOUR_IMAGE_ASSET_ID_HERE"
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
@@ -203,6 +203,139 @@ UIPadding.PaddingBottom = UDim.new(0, 14)
 UIPadding.Parent = Content
 
 -- ==========================================
+-- STATS GUI (NHỎ HƠN GUI CHÍNH 20% = 0.8x)
+-- ==========================================
+local STATS_GUI_SCALE = 0.8
+local STATS_GUI_SIZE = UDim2.fromOffset(
+	math.floor(PANEL_OPEN_SIZE.X.Offset * STATS_GUI_SCALE), -- 284
+	math.floor(PANEL_OPEN_SIZE.Y.Offset * STATS_GUI_SCALE)  -- 408
+)
+
+local StatsGuiFrame = Instance.new("Frame")
+StatsGuiFrame.Name = "AFK_Stats_GUI"
+StatsGuiFrame.Size = STATS_GUI_SIZE
+StatsGuiFrame.Position = UDim2.new(0.76, 0, 0.22, 0)
+StatsGuiFrame.BackgroundColor3 = COLORS.Background
+StatsGuiFrame.BorderSizePixel = 0
+StatsGuiFrame.Visible = false
+StatsGuiFrame.ClipsDescendants = true
+StatsGuiFrame.Parent = ScreenGui
+Instance.new("UICorner", StatsGuiFrame).CornerRadius = UDim.new(0, 14)
+
+local StatsGuiStroke = Instance.new("UIStroke")
+StatsGuiStroke.Color = COLORS.Neon
+StatsGuiStroke.Thickness = 1.6
+StatsGuiStroke.Transparency = 0.2
+StatsGuiStroke.Parent = StatsGuiFrame
+
+local StatsHeader = Instance.new("Frame")
+StatsHeader.Size = UDim2.new(1, 0, 0, 46)
+StatsHeader.BackgroundColor3 = COLORS.Panel
+StatsHeader.BorderSizePixel = 0
+StatsHeader.Parent = StatsGuiFrame
+
+local StatsHeaderTitle = Instance.new("TextLabel")
+StatsHeaderTitle.Size = UDim2.new(1, -50, 1, 0)
+StatsHeaderTitle.Position = UDim2.fromOffset(12, 0)
+StatsHeaderTitle.BackgroundTransparency = 1
+StatsHeaderTitle.Text = "GUI CHỈ SỐ / AFK"
+StatsHeaderTitle.TextColor3 = COLORS.Neon
+StatsHeaderTitle.TextSize = 14
+StatsHeaderTitle.Font = Enum.Font.GothamBlack
+StatsHeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+StatsHeaderTitle.Parent = StatsHeader
+
+local StatsHideBtn = Instance.new("TextButton")
+StatsHideBtn.Size = UDim2.fromOffset(30, 30)
+StatsHideBtn.Position = UDim2.new(1, -38, 0, 8)
+StatsHideBtn.BackgroundColor3 = COLORS.Red
+StatsHideBtn.Text = "×"
+StatsHideBtn.TextColor3 = COLORS.White
+StatsHideBtn.TextSize = 20
+StatsHideBtn.Font = Enum.Font.GothamBold
+StatsHideBtn.Parent = StatsHeader
+Instance.new("UICorner", StatsHideBtn).CornerRadius = UDim.new(0, 8)
+
+local StatsBody = Instance.new("Frame")
+StatsBody.Size = UDim2.new(1, -20, 1, -60)
+StatsBody.Position = UDim2.fromOffset(10, 54)
+StatsBody.BackgroundTransparency = 1
+StatsBody.Parent = StatsGuiFrame
+
+local StatsBodyLayout = Instance.new("UIListLayout")
+StatsBodyLayout.Padding = UDim.new(0, 8)
+StatsBodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+StatsBodyLayout.Parent = StatsBody
+
+local function CreateStatCard(title, order)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 58)
+	card.BackgroundColor3 = COLORS.Panel
+	card.BorderSizePixel = 0
+	card.LayoutOrder = order
+	card.Parent = StatsBody
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 9)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = COLORS.Gray
+	stroke.Transparency = 0.65
+	stroke.Parent = card
+
+	local lblTitle = Instance.new("TextLabel")
+	lblTitle.Size = UDim2.new(1, -16, 0, 18)
+	lblTitle.Position = UDim2.fromOffset(10, 6)
+	lblTitle.BackgroundTransparency = 1
+	lblTitle.Text = title
+	lblTitle.TextColor3 = COLORS.Gray
+	lblTitle.TextSize = 10
+	lblTitle.Font = Enum.Font.GothamBold
+	lblTitle.TextXAlignment = Enum.TextXAlignment.Left
+	lblTitle.Parent = card
+
+	local lblValue = Instance.new("TextLabel")
+	lblValue.Size = UDim2.new(1, -16, 0, 26)
+	lblValue.Position = UDim2.fromOffset(10, 24)
+	lblValue.BackgroundTransparency = 1
+	lblValue.Text = "-"
+	lblValue.TextColor3 = COLORS.White
+	lblValue.TextSize = 15
+	lblValue.Font = Enum.Font.GothamBlack
+	lblValue.TextXAlignment = Enum.TextXAlignment.Left
+	lblValue.Parent = card
+
+	return lblValue
+end
+
+local StatComboVal = CreateStatCard("DMG COMBO (3S)", 1)
+local StatTotalDmgVal = CreateStatCard("TOTAL DMG", 2)
+local StatKillsVal = CreateStatCard("KILLS", 3)
+local StatCoinsVal = CreateStatCard("COINS", 4)
+local StatRewardTimerVal = CreateStatCard("NEXT AFK REWARD", 5)
+
+local function SetStatsGuiVisible(visible)
+	if visible then
+		StatsGuiFrame.Visible = true
+		StatsGuiFrame.Size = UDim2.fromOffset(
+			math.floor(STATS_GUI_SIZE.X.Offset * 0.85),
+			math.floor(STATS_GUI_SIZE.Y.Offset * 0.85)
+		)
+		Tween(StatsGuiFrame, { Size = STATS_GUI_SIZE }, 0.22)
+	else
+		local anim = Tween(StatsGuiFrame, {
+			Size = UDim2.fromOffset(
+				math.floor(STATS_GUI_SIZE.X.Offset * 0.85),
+				math.floor(STATS_GUI_SIZE.Y.Offset * 0.85)
+			)
+		}, 0.16)
+		anim.Completed:Once(function()
+			if not States.AFKRewards then
+				StatsGuiFrame.Visible = false
+			end
+		end)
+	end
+end
+
+-- ==========================================
 -- ESP & AFK FUNCTIONS
 -- ==========================================
 local function RemoveESPForPlayer(p)
@@ -320,17 +453,41 @@ end
 local AFKStatsLabel
 
 local function RefreshAFKStatsUI()
-	if not AFKStatsLabel then return end
 	local now = os.clock()
 	local left = math.max(0, Settings.DmgComboTimeout - (now - Stats.LastDmgTime))
 	local comboText = States.DmgCounter and string.format("%.0f (%.1fs)", Stats.DmgCombo, left) or "OFF"
 	local killText = States.KillCounter and tostring(Stats.Kills) or "OFF"
-	AFKStatsLabel.Text = string.format(
-		"DMG COMBO: %s  |  KILLS: %s  |  COINS: %d",
-		comboText,
-		killText,
-		Stats.Coins
-	)
+
+	if AFKStatsLabel then
+		AFKStatsLabel.Text = string.format(
+			"DMG COMBO: %s  |  KILLS: %s  |  COINS: %d",
+			comboText,
+			killText,
+			Stats.Coins
+		)
+	end
+
+	StatComboVal.Text = comboText
+	StatComboVal.TextColor3 = (States.DmgCounter and Stats.DmgCombo > 0) and COLORS.Amber or COLORS.White
+	StatTotalDmgVal.Text = string.format("%.0f", Stats.DmgTotal)
+	StatKillsVal.Text = killText
+	StatKillsVal.TextColor3 = States.KillCounter and COLORS.Green or COLORS.Gray
+	StatCoinsVal.Text = tostring(Stats.Coins)
+	StatCoinsVal.TextColor3 = COLORS.Neon
+
+	if States.AFKRewards then
+		local remain = math.max(0, Settings.AFKRewardInterval - (now - LastAFKRewardTime))
+		if States.AFK then
+			StatRewardTimerVal.Text = string.format("%.1fs", remain)
+			StatRewardTimerVal.TextColor3 = COLORS.Green
+		else
+			StatRewardTimerVal.Text = "WAIT AFK MODE"
+			StatRewardTimerVal.TextColor3 = COLORS.Amber
+		end
+	else
+		StatRewardTimerVal.Text = "OFF"
+		StatRewardTimerVal.TextColor3 = COLORS.Gray
+	end
 end
 
 local function RegisterDamageDealt(amount)
@@ -552,6 +709,7 @@ end)
 
 CreateButton("AFK REWARDS", "AFKRewards", false, true, function(isOn)
 	LastAFKRewardTime = os.clock()
+	SetStatsGuiVisible(isOn)
 end)
 
 CreateButton("ESP PLAYER", "ESP", false, true, function(isOn)
@@ -646,6 +804,21 @@ end
 OpenButton.Activated:Connect(function() SetPanel(not isOpen) end)
 Close.Activated:Connect(function() SetPanel(false) end)
 
+StatsHideBtn.Activated:Connect(function()
+	if States.AFKRewards then
+		States.AFKRewards = false
+		local btn = Buttons["AFKRewards"]
+		if btn then
+			btn.Indicator.Text = "OFF"
+			Tween(btn.Indicator, { BackgroundColor3 = COLORS.Red })
+			Tween(btn.Stroke, { Color = COLORS.Gray, Transparency = 0.65 })
+			btn.Label.TextColor3 = COLORS.Gray
+		end
+	end
+	SetStatsGuiVisible(false)
+	RefreshAFKStatsUI()
+end)
+
 -- DRAG
 local function MakeDraggable(object, handle)
 	local dragging = false
@@ -685,6 +858,7 @@ local function MakeDraggable(object, handle)
 end
 
 MakeDraggable(Main, Header)
+MakeDraggable(StatsGuiFrame, StatsHeader)
 MakeDraggable(OpenButton, OpenButton)
 
 -- ==========================================
@@ -867,8 +1041,10 @@ RunService.Heartbeat:Connect(function(dt)
 	-- Reset chuỗi sát thương nếu quá 3s không gây thêm dmg
 	if States.DmgCounter and Stats.DmgCombo > 0 and (now - Stats.LastDmgTime) >= Settings.DmgComboTimeout then
 		Stats.DmgCombo = 0
-		RefreshAFKStatsUI()
-	elseif States.DmgCounter and Stats.DmgCombo > 0 then
+	end
+
+	-- Cập nhật UI chỉ số liên tục (kể cả đếm ngược AFK Reward)
+	if States.AFKRewards or (States.DmgCounter and Stats.DmgCombo > 0) then
 		RefreshAFKStatsUI()
 	end
 
