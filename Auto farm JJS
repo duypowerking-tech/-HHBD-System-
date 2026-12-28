@@ -15,22 +15,28 @@ local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 200,
-	Distance = 4,
-	Height = 0,
-	AimHeight = 1,
+	FlySpeed = 115,
+	Distance = 2.5,
+	Height = 3.5,
+	AimHeight = 2.4,
+
+	-- Aim Lock mới: dự đoán nhẹ + làm mượt (không khóa cứng giật cục)
+	AimLeadTime = 0.12,
+	AimSmoothness = 14,
+	AimMaxTurnDegPerSec = 420,
+	AimShoulderOffset = 0.65,
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 12,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
-	OrbitRadius = 6,        -- Bán kính vòng xoay (studs)
-	OrbitHeightBoost = 1.2, -- Độ nâng thêm khi xoay quanh mục tiêu
+	OrbitSpeed = 9.5,       -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
+	OrbitRadius = 7.5,      -- Bán kính vòng xoay (studs)
+	OrbitHeightBoost = 3.5, -- Độ nâng thêm khi xoay quanh mục tiêu
 
 	-- Intelligent hunt rules
 	MaxHuntDistance = 1000,   -- Xa hơn 1000m -> không săn
-	SkyAscendHeight = 850,      -- Độ cao bay lên tối đa khi bắt đầu săn
+	SkyAscendHeight = 450,      -- Độ cao bay lên tối đa khi bắt đầu săn
 	SkyAscendReachThreshold = 18,
-	DiveSpeedMultiplier = 2.2,  -- Hệ số tốc độ khi lao xuống mục tiêu
+	DiveSpeedMultiplier = 1.55, -- Hệ số tốc độ khi lao xuống mục tiêu
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
@@ -40,7 +46,7 @@ local Settings = {
 	BlacklistDuration = 45,
 
 	-- Obstacle / Stall detection
-	StallSpeedThreshold = 28,
+	StallSpeedThreshold = 24,
 	StallTriggerTime = 0.45,
 	SidestepDuration = 0.85,
 	SidestepDistance = 14,
@@ -81,6 +87,7 @@ local BlacklistedTargets = {}
 local OrbitAngle = 0
 local HuntPhase = "None" -- "None" | "Ascend" | "Dive" | "Engage"
 local HuntApexY = 0
+local SmoothedAimCFrame
 
 -- DMG Counter & Kill/Coin Stats
 local Stats = {
@@ -863,7 +870,11 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 	end
 end)
 CreateAttackModeSelector()
-CreateButton("CAM LOCK", "Aim", false, false)
+CreateButton("CAM LOCK", "Aim", false, false, function(isOn)
+	if not isOn then
+		SmoothedAimCFrame = nil
+	end
+end)
 CreateButton("SURVIVAL", "Survival", true, false, function(isOn)
 	if not isOn then States.Retreating = false end
 end)
@@ -1398,8 +1409,7 @@ RunService.Heartbeat:Connect(function(dt)
 		if HuntPhase == "Ascend" then
 			local apexY = math.max(HuntApexY, targetRoot.Position.Y + Settings.SkyAscendHeight)
 			local skyDest = Vector3.new(root.Position.X, apexY, root.Position.Z)
-			-- Đẩy nhanh lên độ cao tối đa ngay lập tức
-			MoveTowards(root, skyDest, dt, targetRoot.Position, math.max(Settings.FlySpeed * 6, 1200))
+			MoveTowards(root, skyDest, dt, targetRoot.Position, math.max(Settings.FlySpeed * 4.5, 800))
 			Status.Text = "● SKY ASCEND"
 			Status.TextColor3 = COLORS.Neon
 			if math.abs(apexY - root.Position.Y) <= Settings.SkyAscendReachThreshold then
@@ -1439,24 +1449,58 @@ RunService.Heartbeat:Connect(function(dt)
 	MoveTowards(root, destination, dt, targetRoot.Position)
 end)
 
--- CAMERA LOCK
+-- CAMERA LOCK (PREDICTIVE + SMOOTH CLAMPED TURN)
 RunService:BindToRenderStep(
 	"HHBD_CameraLock",
 	Enum.RenderPriority.Camera.Value + 1,
 	function()
-		if not States.Aim or States.Retreating then return end
+		if not States.Aim or States.Retreating or HuntPhase == "Ascend" then
+			SmoothedAimCFrame = nil
+			return
+		end
 
 		UpdateTarget()
-		if not Target then return end
+		if not Target then
+			SmoothedAimCFrame = nil
+			return
+		end
 
 		local _, _, root = GetCharacter(Target)
-		if not root then return end
+		if not root then
+			SmoothedAimCFrame = nil
+			return
+		end
 
 		local camera = workspace.CurrentCamera
-		camera.CFrame = CFrame.lookAt(
-			camera.CFrame.Position,
-			root.Position + Vector3.new(0, Settings.AimHeight, 0)
-		)
+		local dt = math.min(RunService.RenderStepped:Wait() * 0, 0.05) -- giữ tương thích, dùng os.clock delta
+		local now = os.clock()
+		local camDt = math.clamp(camera:GetAttribute("_lastDt") or 0.016, 0.001, 0.05)
+		camera:SetAttribute("_lastDt", math.clamp(now % 1, 0.001, 0.05))
+		local realDt = 1 / 60
+
+		local vel = root.AssemblyLinearVelocity
+		local predictedPos = root.Position
+			+ Vector3.new(vel.X * Settings.AimLeadTime, Settings.AimHeight, vel.Z * Settings.AimLeadTime)
+			+ (root.CFrame.RightVector * Settings.AimShoulderOffset)
+
+		local camPos = camera.CFrame.Position
+		local desiredCFrame = CFrame.lookAt(camPos, predictedPos)
+
+		local current = SmoothedAimCFrame or camera.CFrame
+		current = CFrame.lookAt(camPos, camPos + current.LookVector)
+
+		local alpha = 1 - math.exp(-Settings.AimSmoothness * realDt)
+		local blended = current:Lerp(desiredCFrame, alpha)
+
+		local maxAngleRad = math.rad(Settings.AimMaxTurnDegPerSec * realDt)
+		local dot = math.clamp(current.LookVector:Dot(blended.LookVector), -1, 1)
+		local angle = math.acos(dot)
+		if angle > maxAngleRad and angle > 1e-4 then
+			blended = current:Lerp(blended, maxAngleRad / angle)
+		end
+
+		SmoothedAimCFrame = CFrame.lookAt(camPos, camPos + blended.LookVector)
+		camera.CFrame = SmoothedAimCFrame
 	end
 )
 
