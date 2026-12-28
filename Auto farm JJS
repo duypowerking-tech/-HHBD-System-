@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
+local PathfindingService = game:GetService("PathfindingService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
@@ -16,11 +17,19 @@ local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
+	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	EngageDistance = 28,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 2.5,
 	Height = 3.5,
 	AimHeight = 2.4,
 
-	-- Aim Lock mới: dự đoán nhẹ + làm mượt (không khóa cứng giật cục)
+	-- Pathfinding approach
+	PathRepathInterval = 0.45,
+	WaypointReachRadius = 7,
+	PathAgentRadius = 2.5,
+	PathAgentHeight = 5,
+
+	-- Aim Lock mới: dự đoán nhẹ + làm mượt theo delta-time thực
 	AimLeadTime = 0.12,
 	AimSmoothness = 14,
 	AimMaxTurnDegPerSec = 420,
@@ -28,15 +37,12 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 9.5,       -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
-	OrbitRadius = 7.5,      -- Bán kính vòng xoay (studs)
-	OrbitHeightBoost = 3.5, -- Độ nâng thêm khi xoay quanh mục tiêu
+	OrbitSpeed = 9.5,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
+	OrbitRadius = 7.5,       -- Bán kính vòng xoay (studs)
+	OrbitHeightBoost = 3.5,  -- Độ nâng thêm khi xoay quanh mục tiêu
 
 	-- Intelligent hunt rules
-	MaxHuntDistance = 1000,   -- Xa hơn 1000m -> không săn
-	SkyAscendHeight = 450,      -- Độ cao bay lên tối đa khi bắt đầu săn
-	SkyAscendReachThreshold = 18,
-	DiveSpeedMultiplier = 1.55, -- Hệ số tốc độ khi lao xuống mục tiêu
+	MaxHuntDistance = 1000,  -- Xa hơn 1000m -> không săn
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
@@ -46,7 +52,7 @@ local Settings = {
 	BlacklistDuration = 45,
 
 	-- Obstacle / Stall detection
-	StallSpeedThreshold = 24,
+	StallSpeedThreshold = 20,
 	StallTriggerTime = 0.45,
 	SidestepDuration = 0.85,
 	SidestepDistance = 14,
@@ -85,9 +91,14 @@ local TargetLastHealth = math.huge
 local TargetHealthConn
 local BlacklistedTargets = {}
 local OrbitAngle = 0
-local HuntPhase = "None" -- "None" | "Ascend" | "Dive" | "Engage"
-local HuntApexY = 0
 local SmoothedAimCFrame
+local lastAimClock
+
+-- Pathfinding state
+local Waypoints = {}
+local WaypointIndex = 1
+local LastPathComputeTime = 0
+local PathComputing = false
 
 -- DMG Counter & Kill/Coin Stats
 local Stats = {
@@ -864,15 +875,17 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 		States.Retreating = false
 		SidestepEndTime = 0
 		StallTimer = 0
-		HuntPhase = "None"
-	elseif Target and States.Intelligent then
-		HuntPhase = "Ascend"
+		table.clear(Waypoints)
+		WaypointIndex = 1
+	else
+		LastPathComputeTime = 0
 	end
 end)
 CreateAttackModeSelector()
 CreateButton("CAM LOCK", "Aim", false, false, function(isOn)
 	if not isOn then
 		SmoothedAimCFrame = nil
+		lastAimClock = nil
 	end
 end)
 CreateButton("SURVIVAL", "Survival", true, false, function(isOn)
@@ -881,11 +894,7 @@ end)
 CreateButton("SMART", "Intelligent", true, false, function(isOn)
 	if isOn then
 		ChaseStartTime = os.clock()
-		if States.Fly and Target then
-			HuntPhase = "Ascend"
-		end
-	else
-		HuntPhase = "None"
+		LastPathComputeTime = 0
 	end
 end)
 
@@ -953,14 +962,14 @@ CreateSectionHeader("TUNE")
 CreateNumberInput("SPEED", Settings.FlySpeed, 20, 600, "", function(v)
 	Settings.FlySpeed = v
 end)
+CreateNumberInput("PATH SPD", Settings.ApproachSpeed, 15, 250, "", function(v)
+	Settings.ApproachSpeed = v
+end)
 CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v)
 	Settings.OrbitSpeed = v
 end)
 CreateNumberInput("ORB RAD", Settings.OrbitRadius, 2, 35, "", function(v)
 	Settings.OrbitRadius = v
-end)
-CreateNumberInput("SKY H", Settings.SkyAscendHeight, 80, 1200, "", function(v)
-	Settings.SkyAscendHeight = v
 end)
 CreateNumberInput("HP RET", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
 	Settings.RetreatHpRatio = v / 100
@@ -1136,6 +1145,32 @@ local function ComputeAttackDestination(targetRoot)
 		+ Vector3.new(0, Settings.Height, 0)
 end
 
+local function RequestPathTo(startPos, goalPos)
+	if PathComputing then return end
+	PathComputing = true
+	task.spawn(function()
+		local ok, path = pcall(function()
+			local p = PathfindingService:CreatePath({
+				AgentRadius = Settings.PathAgentRadius,
+				AgentHeight = Settings.PathAgentHeight,
+				AgentCanJump = true,
+				WaypointSpacing = 12
+			})
+			p:ComputeAsync(startPos, goalPos)
+			return p
+		end)
+
+		if ok and path and path.Status == Enum.PathStatus.Success then
+			Waypoints = path:GetWaypoints()
+			WaypointIndex = 2
+		else
+			Waypoints = { { Position = goalPos, Action = Enum.PathWaypointAction.Walk } }
+			WaypointIndex = 1
+		end
+		PathComputing = false
+	end)
+end
+
 local function CleanupBlacklist()
 	local now = os.clock()
 	for p, expireAt in pairs(BlacklistedTargets) do
@@ -1156,18 +1191,13 @@ local function SetTarget(newTarget)
 	ChaseStartTime = os.clock()
 	TargetLastHealth = math.huge
 
-	if not newTarget then
-		HuntPhase = "None"
-		return
+	if newTarget ~= prevTarget then
+		table.clear(Waypoints)
+		WaypointIndex = 1
+		LastPathComputeTime = 0
 	end
 
-	if newTarget ~= prevTarget and States.Intelligent then
-		HuntPhase = "Ascend"
-		local _, _, myRoot = GetCharacter(Player)
-		local _, _, tRoot = GetCharacter(newTarget)
-		local baseY = math.max(myRoot and myRoot.Position.Y or 0, tRoot and tRoot.Position.Y or 0)
-		HuntApexY = baseY + Settings.SkyAscendHeight
-	end
+	if not newTarget then return end
 
 	local char, hum = GetCharacter(newTarget)
 	if hum then
@@ -1306,7 +1336,7 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- ==========================================
--- MAIN LOOP: FLY + ESP + AFK REWARDS + DMG COMBO TIMEOUT
+-- MAIN LOOP: PATHFIND APPROACH + FLY + ESP + AFK REWARDS
 -- ==========================================
 RunService.Heartbeat:Connect(function(dt)
 	local now = os.clock()
@@ -1346,7 +1376,6 @@ RunService.Heartbeat:Connect(function(dt)
 		States.Retreating = false
 		StallTimer = 0
 		SidestepEndTime = 0
-		HuntPhase = "None"
 		LastRootPos = root.Position
 		return
 	end
@@ -1404,33 +1433,36 @@ RunService.Heartbeat:Connect(function(dt)
 	local _, _, targetRoot = GetCharacter(Target)
 	if not targetRoot then return end
 
-	-- Intelligent: Bay cao lên đỉnh ngay khi bắt đầu săn -> lao xuống mục tiêu
-	if States.Intelligent then
-		if HuntPhase == "Ascend" then
-			local apexY = math.max(HuntApexY, targetRoot.Position.Y + Settings.SkyAscendHeight)
-			local skyDest = Vector3.new(root.Position.X, apexY, root.Position.Z)
-			MoveTowards(root, skyDest, dt, targetRoot.Position, math.max(Settings.FlySpeed * 4.5, 800))
-			Status.Text = "● SKY ASCEND"
-			Status.TextColor3 = COLORS.Neon
-			if math.abs(apexY - root.Position.Y) <= Settings.SkyAscendReachThreshold then
-				HuntPhase = "Dive"
-			end
-			return
-		elseif HuntPhase == "Dive" then
-			if Settings.AttackMode == "Orbit" then
-				OrbitAngle += Settings.OrbitSpeed * dt
-			end
-			local diveDest = ComputeAttackDestination(targetRoot)
-			MoveTowards(root, diveDest, dt, targetRoot.Position, Settings.FlySpeed * Settings.DiveSpeedMultiplier)
-			Status.Text = "● DIVE ATTACK"
-			Status.TextColor3 = COLORS.NeonPurple
-			if (diveDest - root.Position).Magnitude <= math.max(Settings.OrbitRadius + 4, 14) then
-				HuntPhase = "Engage"
-			end
-			return
+	local distToTarget = (targetRoot.Position - root.Position).Magnitude
+
+	-- Tự tìm đường đi tới kẻ địch (bay chậm đoạn này)
+	if distToTarget > Settings.EngageDistance then
+		if (now - LastPathComputeTime) >= Settings.PathRepathInterval then
+			LastPathComputeTime = now
+			RequestPathTo(root.Position, targetRoot.Position)
 		end
+
+		local wp = Waypoints[WaypointIndex]
+		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0)) or targetRoot.Position
+		if wp and wp.Action == Enum.PathWaypointAction.Jump then
+			navGoal += Vector3.new(0, 7, 0)
+		end
+
+		if (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints then
+			WaypointIndex += 1
+			wp = Waypoints[WaypointIndex]
+			if wp then
+				navGoal = wp.Position + Vector3.new(0, Settings.Height, 0)
+			end
+		end
+
+		MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed)
+		Status.Text = "● PATHING..."
+		Status.TextColor3 = COLORS.Neon
+		return
 	end
 
+	-- Vào vùng tấn công: Orbit (ưu tiên) hoặc Behind
 	if Settings.AttackMode == "Orbit" then
 		OrbitAngle += Settings.OrbitSpeed * dt
 	end
@@ -1454,29 +1486,30 @@ RunService:BindToRenderStep(
 	"HHBD_CameraLock",
 	Enum.RenderPriority.Camera.Value + 1,
 	function()
-		if not States.Aim or States.Retreating or HuntPhase == "Ascend" then
+		if not States.Aim or States.Retreating then
 			SmoothedAimCFrame = nil
+			lastAimClock = nil
 			return
 		end
 
 		UpdateTarget()
 		if not Target then
 			SmoothedAimCFrame = nil
+			lastAimClock = nil
 			return
 		end
 
 		local _, _, root = GetCharacter(Target)
 		if not root then
 			SmoothedAimCFrame = nil
+			lastAimClock = nil
 			return
 		end
 
 		local camera = workspace.CurrentCamera
-		local dt = math.min(RunService.RenderStepped:Wait() * 0, 0.05) -- giữ tương thích, dùng os.clock delta
 		local now = os.clock()
-		local camDt = math.clamp(camera:GetAttribute("_lastDt") or 0.016, 0.001, 0.05)
-		camera:SetAttribute("_lastDt", math.clamp(now % 1, 0.001, 0.05))
-		local realDt = 1 / 60
+		local realDt = lastAimClock and math.clamp(now - lastAimClock, 0.001, 0.05) or (1 / 60)
+		lastAimClock = now
 
 		local vel = root.AssemblyLinearVelocity
 		local predictedPos = root.Position
