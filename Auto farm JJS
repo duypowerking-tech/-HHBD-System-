@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V4.1 (FULL) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V4.3 (FULL) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -10,26 +10,25 @@ local PathfindingService = game:GetService("PathfindingService")
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
--- THAY ASSET ID ẢNH SAU KHI UPLOAD LÊN ROBLOX STUDIO
-local OPEN_BUTTON_IMAGE = "rbxassetid://YOUR_IMAGE_ASSET_ID_HERE"
-local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
-
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
 	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
-	EngageDistance = 28,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
+	EngageDistance = 20,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 2.5,
-	Height = 3.5,
+	Height = 1,
 	AimHeight = 2.4,
 
-	-- Pathfinding approach
-	PathRepathInterval = 0.45,
-	WaypointReachRadius = 7,
+	-- Pathfinding mượt (Smoothing + Lookahead + Deadband)
+	PathRepathInterval = 0.55,
+	PathGoalDeadband = 14,
+	WaypointReachRadius = 11,
+	PathAccelSmoothness = 10,
 	PathAgentRadius = 2.5,
 	PathAgentHeight = 5,
+	PathWaypointSpacing = 14,
 
-	-- Aim Lock mới: dự đoán nhẹ + làm mượt theo delta-time thực
+	-- Aim Lock: dự đoán nhẹ + làm mượt theo delta-time thực
 	AimLeadTime = 0.12,
 	AimSmoothness = 14,
 	AimMaxTurnDegPerSec = 420,
@@ -37,23 +36,20 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 9.5,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
-	OrbitRadius = 7.5,       -- Bán kính vòng xoay (studs)
-	OrbitHeightBoost = 3.5,  -- Độ nâng thêm khi xoay quanh mục tiêu
+	OrbitSpeed = 9.5,
+	OrbitRadius = 7.5,
+	OrbitHeightBoost = 3.5,
 
 	-- Intelligent hunt rules
-	MaxHuntDistance = 1000,  -- Xa hơn 1000m -> không săn
+	MaxHuntDistance = 1000,  -- Xa hơn 1000m -> đổi mục tiêu
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
 	RetreatHeight = 180,   -- Độ cao bay lên khi rút lui
 
-	ChaseTimeout = 20,     -- Sau 20s không gây dmg -> tự reset INTELLIGENT
-	BlacklistDuration = 45,
-
 	-- Obstacle / Stall detection
-	StallSpeedThreshold = 20,
-	StallTriggerTime = 0.45,
+	StallSpeedThreshold = 16,
+	StallTriggerTime = 0.55,
 	SidestepDuration = 0.85,
 	SidestepDistance = 14,
 
@@ -70,6 +66,7 @@ local Settings = {
 
 -- STATES
 local States = {
+	AutoFully = false,
 	Fly = false,
 	Aim = false,
 	Survival = true,
@@ -86,10 +83,8 @@ local States = {
 }
 
 local Target
-local ChaseStartTime = 0
-local TargetLastHealth = math.huge
 local TargetHealthConn
-local BlacklistedTargets = {}
+local TargetDiedConn
 local OrbitAngle = 0
 local SmoothedAimCFrame
 local lastAimClock
@@ -98,7 +93,9 @@ local lastAimClock
 local Waypoints = {}
 local WaypointIndex = 1
 local LastPathComputeTime = 0
+local LastPathGoalPos
 local PathComputing = false
+local CurrentMoveSpeed = 0
 
 -- DMG Counter & Kill/Coin Stats
 local Stats = {
@@ -118,7 +115,7 @@ local LastRootPos
 
 -- AFK / ESP tracking
 local IdledConn
-local ESPObjects = {} -- [Player] = { Highlight = ..., Billboard = ... }
+local ESPObjects = {} -- [Player] = { Highlight = ..., Billboard = ..., TextLabel = ..., Box = ... }
 local LastAFKRewardTime = 0
 
 local COLORS = {
@@ -133,6 +130,16 @@ local COLORS = {
 	White = Color3.fromRGB(242, 247, 255),
 	Gray = Color3.fromRGB(120, 132, 156),
 	Amber = Color3.fromRGB(250, 180, 48)
+}
+
+local RAINBOW_COLORS = {
+	Color3.fromRGB(255, 65, 105),
+	Color3.fromRGB(255, 165, 45),
+	Color3.fromRGB(255, 235, 65),
+	Color3.fromRGB(45, 235, 140),
+	Color3.fromRGB(0, 215, 255),
+	Color3.fromRGB(165, 85, 255),
+	Color3.fromRGB(255, 65, 105)
 }
 
 local function Tween(object, properties, duration, style, dir)
@@ -160,23 +167,48 @@ local function AddNeonGradient(stroke, colorA, colorB, colorC)
 	return grad
 end
 
-local function AddGlowShadow(parent, cornerRadius, color, spread, transparency)
-	local shadow = Instance.new("ImageLabel")
-	shadow.Name = "NeonGlow"
-	shadow.BackgroundTransparency = 1
-	shadow.Image = SOFT_SHADOW_IMAGE
-	shadow.ImageColor3 = color or COLORS.Neon
-	shadow.ImageTransparency = transparency or 0.68
-	shadow.ScaleType = Enum.ScaleType.Slice
-	shadow.SliceCenter = Rect.new(10, 10, 118, 118)
-	shadow.Size = UDim2.new(1, (spread or 14) * 2, 1, (spread or 14) * 2)
-	shadow.Position = UDim2.fromOffset(-(spread or 14), -(spread or 14))
-	shadow.ZIndex = (parent.ZIndex or 1) - 1
-	shadow.Parent = parent
+-- HÀO QUANG TỰ CHẾ (KHÔNG DÙNG ASSET ẢNH)
+local function AddCustomGlowFrame(parent, cornerRadius, color, spread, transparency)
+	local glow = Instance.new("Frame")
+	glow.Name = "CustomGlow"
+	glow.AnchorPoint = Vector2.new(0.5, 0.5)
+	glow.Position = UDim2.fromScale(0.5, 0.5)
+	glow.Size = UDim2.new(1, (spread or 10) * 2, 1, (spread or 10) * 2)
+	glow.BackgroundColor3 = color or COLORS.Neon
+	glow.BackgroundTransparency = transparency or 0.84
+	glow.BorderSizePixel = 0
+	glow.ZIndex = (parent.ZIndex or 1) - 1
+	glow.Parent = parent
 	if cornerRadius then
-		Instance.new("UICorner", shadow).CornerRadius = cornerRadius
+		Instance.new("UICorner", glow).CornerRadius = cornerRadius
 	end
-	return shadow
+	return glow
+end
+
+-- VỆT BÓNG LOÁNG TỰ CHẾ TRƯỢT NGANG
+local function AddGlossSheen(parent, cornerRadius, widthScale, transparency)
+	local sheen = Instance.new("Frame")
+	sheen.Name = "GlossSheen"
+	sheen.Size = UDim2.new(widthScale or 0.42, 0, 1.8, 0)
+	sheen.Position = UDim2.fromScale(-0.6, -0.4)
+	sheen.Rotation = 24
+	sheen.BackgroundColor3 = COLORS.White
+	sheen.BackgroundTransparency = transparency or 0.72
+	sheen.BorderSizePixel = 0
+	sheen.ZIndex = (parent.ZIndex or 1) + 2
+	sheen.Parent = parent
+	if cornerRadius then
+		Instance.new("UICorner", sheen).CornerRadius = cornerRadius
+	end
+
+	local grad = Instance.new("UIGradient")
+	grad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.15),
+		NumberSequenceKeypoint.new(1, 1)
+	})
+	grad.Parent = sheen
+	return sheen
 end
 
 local function TriggerButtonPulse(button, color)
@@ -187,7 +219,7 @@ local function TriggerButtonPulse(button, color)
 	ring.BackgroundColor3 = color or COLORS.Neon
 	ring.BackgroundTransparency = 0.65
 	ring.BorderSizePixel = 0
-	ring.ZIndex = button.ZIndex + 2
+	ring.ZIndex = button.ZIndex + 3
 	ring.Parent = button
 	Instance.new("UICorner", ring).CornerRadius = UDim.new(0, 8)
 
@@ -202,6 +234,8 @@ end
 -- ==========================================
 local GUI_SCALE = 0.5
 local animatedGradients = {}
+local rainbowTargets = {}
+local sheenFrames = {}
 
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "HHBD_FlySystem"
@@ -211,8 +245,8 @@ ScreenGui.DisplayOrder = 100
 ScreenGui.Parent = PlayerGui
 
 -- MAIN PANEL
-local PANEL_OPEN_SIZE = UDim2.fromOffset(math.floor(355 * GUI_SCALE), math.floor(510 * GUI_SCALE))   -- 177 x 255
-local PANEL_CLOSED_SIZE = UDim2.fromOffset(math.floor(300 * GUI_SCALE), math.floor(380 * GUI_SCALE)) -- 150 x 190
+local PANEL_OPEN_SIZE = UDim2.fromOffset(math.floor(355 * GUI_SCALE), math.floor(510 * GUI_SCALE))
+local PANEL_CLOSED_SIZE = UDim2.fromOffset(math.floor(300 * GUI_SCALE), math.floor(380 * GUI_SCALE))
 
 local Main = Instance.new("Frame")
 Main.Size = PANEL_OPEN_SIZE
@@ -233,7 +267,7 @@ MainBgGrad.Color = ColorSequence.new({
 })
 MainBgGrad.Parent = Main
 
-local MainGlow = AddGlowShadow(Main, UDim.new(0, 14), COLORS.Neon, 12, 0.72)
+local MainGlow = AddCustomGlowFrame(Main, UDim.new(0, 14), COLORS.Neon, 10, 0.88)
 
 local Stroke = Instance.new("UIStroke")
 Stroke.Color = COLORS.White
@@ -247,6 +281,7 @@ local Header = Instance.new("Frame")
 Header.Size = UDim2.new(1, 0, 0, 30)
 Header.BackgroundColor3 = COLORS.Panel
 Header.BorderSizePixel = 0
+Header.ClipsDescendants = true
 Header.Parent = Main
 Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 10)
 
@@ -257,6 +292,7 @@ HeaderGrad.Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(110, 45, 185))
 })
 HeaderGrad.Parent = Header
+table.insert(sheenFrames, AddGlossSheen(Header, UDim.new(0, 10), 0.35, 0.85))
 
 local HeaderAccent = Instance.new("Frame")
 HeaderAccent.Size = UDim2.new(1, 0, 0, 1)
@@ -269,11 +305,12 @@ local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY V4.1"
+HeaderTitle.Text = "HHBD / FLY V4.3"
 HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
 HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+HeaderTitle.ZIndex = Header.ZIndex + 3
 HeaderTitle.Parent = Header
 
 local Close = Instance.new("TextButton")
@@ -285,6 +322,7 @@ Close.TextColor3 = COLORS.White
 Close.TextSize = 16
 Close.Font = Enum.Font.GothamBold
 Close.AutoButtonColor = false
+Close.ZIndex = Header.ZIndex + 4
 Close.Parent = Header
 Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 6)
 
@@ -330,8 +368,8 @@ UIPadding.Parent = Content
 -- ==========================================
 local STATS_GUI_SCALE = 0.8
 local STATS_GUI_SIZE = UDim2.fromOffset(
-	math.floor(PANEL_OPEN_SIZE.X.Offset * STATS_GUI_SCALE), -- 141
-	math.floor(PANEL_OPEN_SIZE.Y.Offset * STATS_GUI_SCALE)  -- 204
+	math.floor(PANEL_OPEN_SIZE.X.Offset * STATS_GUI_SCALE),
+	math.floor(PANEL_OPEN_SIZE.Y.Offset * STATS_GUI_SCALE)
 )
 
 local StatsGuiFrame = Instance.new("Frame")
@@ -345,7 +383,7 @@ StatsGuiFrame.ClipsDescendants = false
 StatsGuiFrame.Parent = ScreenGui
 Instance.new("UICorner", StatsGuiFrame).CornerRadius = UDim.new(0, 9)
 
-local StatsGlow = AddGlowShadow(StatsGuiFrame, UDim.new(0, 12), COLORS.NeonPurple, 10, 0.72)
+local StatsGlow = AddCustomGlowFrame(StatsGuiFrame, UDim.new(0, 12), COLORS.NeonPurple, 9, 0.88)
 
 local StatsGuiStroke = Instance.new("UIStroke")
 StatsGuiStroke.Color = COLORS.White
@@ -449,7 +487,7 @@ local function SetStatsGuiVisible(visible)
 			math.floor(STATS_GUI_SIZE.Y.Offset * 0.75)
 		)
 		Tween(StatsGuiFrame, { Size = STATS_GUI_SIZE }, 0.25, Enum.EasingStyle.Back)
-		Tween(StatsGlow, { ImageTransparency = 0.55 }, 0.25)
+		Tween(StatsGlow, { BackgroundTransparency = 0.80 }, 0.25)
 	else
 		local anim = Tween(StatsGuiFrame, {
 			Size = UDim2.fromOffset(
@@ -466,13 +504,14 @@ local function SetStatsGuiVisible(visible)
 end
 
 -- ==========================================
--- ESP & AFK FUNCTIONS
+-- ESP & AFK FUNCTIONS (CÓ HITBOX ĐỎ CHO NGƯỜI BỊ GHIM)
 -- ==========================================
 local function RemoveESPForPlayer(p)
 	local data = ESPObjects[p]
 	if data then
 		if data.Highlight then data.Highlight:Destroy() end
 		if data.Billboard then data.Billboard:Destroy() end
+		if data.Box then data.Box:Destroy() end
 		ESPObjects[p] = nil
 	end
 end
@@ -490,61 +529,84 @@ local function ApplyESPForPlayer(p)
 	local char = p.Character
 	if not char then return end
 	local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+	local root = char:FindFirstChild("HumanoidRootPart")
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if not head or not hum or hum.Health <= 0 then
 		RemoveESPForPlayer(p)
 		return
 	end
 
+	local isPinned = (Target == p)
 	local existing = ESPObjects[p]
-	if existing and existing.Highlight and existing.Highlight.Parent == char then
-		if existing.TextLabel then
-			local myRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
-			local distText = ""
-			if myRoot then
-				local dist = math.floor((head.Position - myRoot.Position).Magnitude)
-				distText = string.format(" [%dm]", dist)
-			end
-			existing.TextLabel.Text = string.format("%s%s\nHP: %d/%d", p.Name, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
-		end
-		return
+
+	if not existing or existing.Highlight.Parent ~= char then
+		RemoveESPForPlayer(p)
+
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "HHBD_ESP_Highlight"
+		highlight.FillTransparency = 0.65
+		highlight.OutlineTransparency = 0.05
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.Adornee = char
+		highlight.Parent = char
+
+		local box = Instance.new("SelectionBox")
+		box.Name = "HHBD_Pinned_Hitbox"
+		box.LineThickness = 0.08
+		box.SurfaceTransparency = 0.78
+		box.Adornee = root or char
+		box.Parent = char
+
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "HHBD_ESP_Tag"
+		billboard.Size = UDim2.fromOffset(145, 44)
+		billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+		billboard.AlwaysOnTop = true
+		billboard.Adornee = head
+		billboard.Parent = head
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.TextStrokeTransparency = 0.25
+		label.TextSize = 12
+		label.Font = Enum.Font.GothamBold
+		label.Text = p.Name
+		label.Parent = billboard
+
+		existing = {
+			Highlight = highlight,
+			Billboard = billboard,
+			TextLabel = label,
+			Box = box
+		}
+		ESPObjects[p] = existing
 	end
 
-	RemoveESPForPlayer(p)
+	if isPinned then
+		existing.Highlight.FillColor = Color3.fromRGB(255, 35, 55)
+		existing.Highlight.OutlineColor = Color3.fromRGB(255, 110, 120)
+		existing.Highlight.FillTransparency = 0.45
+		existing.Box.Visible = true
+		existing.Box.Color3 = Color3.fromRGB(255, 35, 55)
+		existing.Box.SurfaceColor3 = Color3.fromRGB(255, 35, 55)
+		existing.TextLabel.TextColor3 = Color3.fromRGB(255, 85, 95)
+	else
+		existing.Highlight.FillColor = COLORS.Neon
+		existing.Highlight.OutlineColor = COLORS.White
+		existing.Highlight.FillTransparency = 0.75
+		existing.Box.Visible = false
+		existing.TextLabel.TextColor3 = COLORS.Neon
+	end
 
-	local highlight = Instance.new("Highlight")
-	highlight.Name = "HHBD_ESP_Highlight"
-	highlight.FillColor = COLORS.Neon
-	highlight.OutlineColor = COLORS.White
-	highlight.FillTransparency = 0.72
-	highlight.OutlineTransparency = 0.1
-	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	highlight.Adornee = char
-	highlight.Parent = char
-
-	local billboard = Instance.new("BillboardGui")
-	billboard.Name = "HHBD_ESP_Tag"
-	billboard.Size = UDim2.fromOffset(140, 42)
-	billboard.StudsOffset = Vector3.new(0, 3.2, 0)
-	billboard.AlwaysOnTop = true
-	billboard.Adornee = head
-	billboard.Parent = head
-
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundTransparency = 1
-	label.TextColor3 = COLORS.Neon
-	label.TextStrokeTransparency = 0.3
-	label.TextSize = 12
-	label.Font = Enum.Font.GothamBold
-	label.Text = p.Name
-	label.Parent = billboard
-
-	ESPObjects[p] = {
-		Highlight = highlight,
-		Billboard = billboard,
-		TextLabel = label
-	}
+	local myRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+	local distText = ""
+	if myRoot then
+		local dist = math.floor((head.Position - myRoot.Position).Magnitude)
+		distText = string.format(" [%dm]", dist)
+	end
+	local pinTag = isPinned and " [GHIM]" or ""
+	existing.TextLabel.Text = string.format("%s%s%s\nHP: %d/%d", p.Name, pinTag, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
 end
 
 local function SetAntiAFK(enabled)
@@ -570,9 +632,6 @@ local function SetNoRender(enabled)
 end
 
 local function OnAFKRewardTick()
-	-- Ví dụ hook nhận thưởng của game:
-	-- local rem = game:GetService("ReplicatedStorage"):FindFirstChild("ClaimAFKReward")
-	-- if rem then rem:FireServer() end
 	Status.Text = "● AFK REWARD TICK"
 	Status.TextColor3 = COLORS.Neon
 	TriggerButtonPulse(StatsGuiFrame, COLORS.Green)
@@ -623,7 +682,6 @@ end
 
 local function RegisterDamageDealt(amount)
 	if amount <= 0 then return end
-	ChaseStartTime = os.clock()
 	if States.DmgCounter then
 		Stats.DmgCombo += amount
 		Stats.DmgTotal += amount
@@ -669,6 +727,20 @@ local function CreateSectionHeader(titleText)
 end
 
 local Buttons = {}
+
+local function SyncButtonVisual(key, isOn)
+	local btnData = Buttons[key]
+	if not btnData then return end
+	btnData.Indicator.Text = isOn and "ON" or "OFF"
+	Tween(btnData.Indicator, { BackgroundColor3 = isOn and COLORS.Green or COLORS.Red })
+	Tween(btnData.Stroke, {
+		Color = isOn and COLORS.Neon or COLORS.Gray,
+		Transparency = isOn and 0.12 or 0.65
+	})
+	if btnData.IsSubItem then
+		btnData.Label.TextColor3 = isOn and COLORS.White or COLORS.Gray
+	end
+end
 
 local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	local enabled = defaultEnabled == true
@@ -717,7 +789,13 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	Indicator.Parent = Button
 	Instance.new("UICorner", Indicator).CornerRadius = UDim.new(0, 5)
 
-	Buttons[key] = { Button = Button, Indicator = Indicator, Stroke = ButtonStroke, Label = Label }
+	Buttons[key] = {
+		Button = Button,
+		Indicator = Indicator,
+		Stroke = ButtonStroke,
+		Label = Label,
+		IsSubItem = isSubItem
+	}
 
 	Button.MouseEnter:Connect(function()
 		Tween(ButtonStroke, { Transparency = 0.05, Thickness = 1.35 }, 0.15)
@@ -736,17 +814,7 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	Button.Activated:Connect(function()
 		States[key] = not States[key]
 		local isOn = States[key]
-
-		Indicator.Text = isOn and "ON" or "OFF"
-		Tween(Indicator, { BackgroundColor3 = isOn and COLORS.Green or COLORS.Red })
-		Tween(ButtonStroke, {
-			Color = isOn and COLORS.Neon or COLORS.Gray,
-			Transparency = isOn and 0.12 or 0.65
-		})
-		if isSubItem then
-			Label.TextColor3 = isOn and COLORS.White or COLORS.Gray
-		end
-
+		SyncButtonVisual(key, isOn)
 		TriggerButtonPulse(Button, isOn and COLORS.Neon or COLORS.Red)
 
 		if onToggle then
@@ -760,6 +828,118 @@ local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
 	end)
 
 	return Button
+end
+
+-- NÚT AUTO FULLY: CẦU VỒNG ĐỔI MÀU LIÊN TỤC + PHÁT SÁNG + BÓNG LOÁNG
+local function CreateAutoFullyButton()
+	local Button = Instance.new("TextButton")
+	Button.Size = UDim2.new(1, -4, 0, 30)
+	Button.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
+	Button.Text = ""
+	Button.AutoButtonColor = false
+	Button.ClipsDescendants = true
+	Button.LayoutOrder = NextOrder()
+	Button.Parent = Content
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 7)
+
+	local glow = AddCustomGlowFrame(Button, UDim.new(0, 10), COLORS.NeonPink, 8, 0.72)
+
+	local bgGrad = Instance.new("UIGradient")
+	bgGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 65, 105)),
+		ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 185, 45)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(45, 235, 155)),
+		ColorSequenceKeypoint.new(0.75, Color3.fromRGB(0, 195, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(175, 75, 255))
+	})
+	bgGrad.Parent = Button
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = COLORS.White
+	stroke.Thickness = 1.8
+	stroke.Transparency = 0.05
+	stroke.Parent = Button
+
+	local strokeGrad = Instance.new("UIGradient")
+	strokeGrad.Color = bgGrad.Color
+	strokeGrad.Parent = stroke
+
+	local sheen = AddGlossSheen(Button, UDim.new(0, 7), 0.45, 0.58)
+	table.insert(sheenFrames, sheen)
+	table.insert(rainbowTargets, { bgGrad = bgGrad, strokeGrad = strokeGrad, glow = glow })
+
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(0.66, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(8, 0)
+	Label.BackgroundTransparency = 1
+	Label.Text = "✦ AUTO FULLY"
+	Label.TextColor3 = COLORS.White
+	Label.TextStrokeTransparency = 0.35
+	Label.TextSize = 9
+	Label.Font = Enum.Font.GothamBlack
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.ZIndex = Button.ZIndex + 3
+	Label.Parent = Button
+
+	local Indicator = Instance.new("TextLabel")
+	Indicator.Size = UDim2.new(0, 42, 0, 18)
+	Indicator.Position = UDim2.new(1, -46, 0.5, -9)
+	Indicator.BackgroundColor3 = COLORS.Background
+	Indicator.BackgroundTransparency = 0.25
+	Indicator.Text = "OFF"
+	Indicator.TextColor3 = COLORS.White
+	Indicator.TextSize = 8
+	Indicator.Font = Enum.Font.GothamBlack
+	Indicator.ZIndex = Button.ZIndex + 3
+	Indicator.Parent = Button
+	Instance.new("UICorner", Indicator).CornerRadius = UDim.new(0, 5)
+
+	Button.Activated:Connect(function()
+		States.AutoFully = not States.AutoFully
+		local on = States.AutoFully
+
+		if on then
+			States.Fly = true
+			States.Aim = true
+			States.Survival = true
+			States.Intelligent = true
+			States.AFK = true
+			States.AFKRewards = true
+			States.ESP = true
+			States.DmgCounter = true
+			States.KillCounter = true
+
+			SetAntiAFK(true)
+			LastAFKRewardTime = os.clock()
+			SetStatsGuiVisible(true)
+			LastPathComputeTime = 0
+			LastPathGoalPos = nil
+			SmoothedAimCFrame = nil
+			lastAimClock = nil
+
+			for k in pairs(Buttons) do
+				SyncButtonVisual(k, States[k] == true)
+			end
+			Indicator.Text = "ALL ON"
+			Status.Text = "● AUTO FULLY ON"
+			Status.TextColor3 = COLORS.Neon
+		else
+			States.Fly = false
+			States.Aim = false
+			States.Retreating = false
+			CurrentMoveSpeed = 0
+			SmoothedAimCFrame = nil
+			lastAimClock = nil
+			SyncButtonVisual("Fly", false)
+			SyncButtonVisual("Aim", false)
+			Indicator.Text = "OFF"
+			Status.Text = "● AUTO FULLY OFF"
+			Status.TextColor3 = COLORS.Gray
+		end
+
+		TriggerButtonPulse(Button, COLORS.White)
+		RefreshAFKStatsUI()
+	end)
 end
 
 local function CreateAttackModeSelector()
@@ -870,15 +1050,19 @@ end
 
 -- COMBAT & FLY CONTROLS
 CreateSectionHeader("MAIN")
+CreateAutoFullyButton()
 CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 	if not isOn then
 		States.Retreating = false
 		SidestepEndTime = 0
 		StallTimer = 0
+		CurrentMoveSpeed = 0
 		table.clear(Waypoints)
 		WaypointIndex = 1
+		LastPathGoalPos = nil
 	else
 		LastPathComputeTime = 0
+		LastPathGoalPos = nil
 	end
 end)
 CreateAttackModeSelector()
@@ -893,8 +1077,8 @@ CreateButton("SURVIVAL", "Survival", true, false, function(isOn)
 end)
 CreateButton("SMART", "Intelligent", true, false, function(isOn)
 	if isOn then
-		ChaseStartTime = os.clock()
 		LastPathComputeTime = 0
+		LastPathGoalPos = nil
 	end
 end)
 
@@ -905,13 +1089,7 @@ CreateButton("AFK MODE", "AFK", false, false, function(isOn)
 	if not isOn and States.NoRender then
 		States.NoRender = false
 		SetNoRender(false)
-		local nr = Buttons["NoRender"]
-		if nr then
-			nr.Indicator.Text = "OFF"
-			Tween(nr.Indicator, { BackgroundColor3 = COLORS.Red })
-			Tween(nr.Stroke, { Color = COLORS.Gray, Transparency = 0.65 })
-			nr.Label.TextColor3 = COLORS.Gray
-		end
+		SyncButtonVisual("NoRender", false)
 	end
 end)
 
@@ -979,24 +1157,42 @@ CreateNumberInput("H RET", Settings.RetreatHeight, 20, 1000, "", function(v)
 	Settings.RetreatHeight = v
 end)
 
--- FLOATING BUTTON (ẢNH TRÒN BẬT/TẮT GUI - 50%)
+-- FLOATING BUTTON TỰ CHẾ (KHÔNG DÙNG ASSET ẢNH)
 local OpenButton = Instance.new("ImageButton")
-OpenButton.Size = UDim2.fromOffset(32, 32)
+OpenButton.Size = UDim2.fromOffset(34, 34)
 OpenButton.Position = UDim2.new(0.03, 0, 0.45, 0)
-OpenButton.BackgroundColor3 = COLORS.Panel
-OpenButton.Image = OPEN_BUTTON_IMAGE
-OpenButton.ScaleType = Enum.ScaleType.Crop
+OpenButton.BackgroundColor3 = COLORS.Background
+OpenButton.Image = ""
 OpenButton.AutoButtonColor = false
+OpenButton.ClipsDescendants = false
 OpenButton.Parent = ScreenGui
 Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(1, 0)
 
-local OpenGlow = AddGlowShadow(OpenButton, UDim.new(1, 0), COLORS.Neon, 8, 0.65)
+local OpenGlow = AddCustomGlowFrame(OpenButton, UDim.new(1, 0), COLORS.Neon, 7, 0.78)
 
 local OpenStroke = Instance.new("UIStroke")
 OpenStroke.Color = COLORS.White
-OpenStroke.Thickness = 1.6
+OpenStroke.Thickness = 2
 OpenStroke.Parent = OpenButton
 table.insert(animatedGradients, AddNeonGradient(OpenStroke))
+
+local OpenRing = Instance.new("Frame")
+OpenRing.AnchorPoint = Vector2.new(0.5, 0.5)
+OpenRing.Position = UDim2.fromScale(0.5, 0.5)
+OpenRing.Size = UDim2.fromScale(0.84, 0.84)
+OpenRing.BackgroundColor3 = COLORS.Panel
+OpenRing.Parent = OpenButton
+Instance.new("UICorner", OpenRing).CornerRadius = UDim.new(1, 0)
+
+local OpenGlyph = Instance.new("TextLabel")
+OpenGlyph.Size = UDim2.fromScale(1, 1)
+OpenGlyph.BackgroundTransparency = 1
+OpenGlyph.Text = "HH"
+OpenGlyph.TextColor3 = COLORS.Neon
+OpenGlyph.TextSize = 11
+OpenGlyph.Font = Enum.Font.GothamBlack
+OpenGlyph.ZIndex = OpenRing.ZIndex + 1
+OpenGlyph.Parent = OpenRing
 
 -- OPEN / CLOSE
 local isOpen = true
@@ -1008,11 +1204,11 @@ local function SetPanel(visible)
 		Main.Visible = true
 		Main.Size = PANEL_CLOSED_SIZE
 		Tween(Main, { Size = PANEL_OPEN_SIZE }, 0.28, Enum.EasingStyle.Back)
-		Tween(MainGlow, { ImageTransparency = 0.62 }, 0.28)
+		Tween(MainGlow, { BackgroundTransparency = 0.84 }, 0.28)
 		Tween(OpenButton, { Rotation = 180 }, 0.2)
 	else
 		local animation = Tween(Main, { Size = PANEL_CLOSED_SIZE }, 0.18)
-		Tween(MainGlow, { ImageTransparency = 0.92 }, 0.18)
+		Tween(MainGlow, { BackgroundTransparency = 0.96 }, 0.18)
 		Tween(OpenButton, { Rotation = 0 }, 0.18)
 		animation.Completed:Once(function()
 			if not isOpen then
@@ -1028,13 +1224,7 @@ Close.Activated:Connect(function() SetPanel(false) end)
 StatsHideBtn.Activated:Connect(function()
 	if States.AFKRewards then
 		States.AFKRewards = false
-		local btn = Buttons["AFKRewards"]
-		if btn then
-			btn.Indicator.Text = "OFF"
-			Tween(btn.Indicator, { BackgroundColor3 = COLORS.Red })
-			Tween(btn.Stroke, { Color = COLORS.Gray, Transparency = 0.65 })
-			btn.Label.TextColor3 = COLORS.Gray
-		end
+		SyncButtonVisual("AFKRewards", false)
 	end
 	SetStatsGuiVisible(false)
 	RefreshAFKStatsUI()
@@ -1084,7 +1274,7 @@ MakeDraggable(StatsGuiFrame, StatsHeader)
 MakeDraggable(OpenButton, OpenButton)
 
 -- ==========================================
--- CHARACTER & TARGET LOGIC (WITH HEIGHT + 1000M RANGE FILTER + DMG/KILL TRACKING)
+-- CHARACTER & TARGET LOGIC (CHỌN NGẪU NHIÊN + GHIM TỚI KHI CHẾT)
 -- ==========================================
 local function GetCharacter(player)
 	if not player or not player.Parent then return end
@@ -1145,24 +1335,67 @@ local function ComputeAttackDestination(targetRoot)
 		+ Vector3.new(0, Settings.Height, 0)
 end
 
-local function RequestPathTo(startPos, goalPos)
+local function HasClearLine(fromPos, toPos, ignoreChar)
+	local delta = toPos - fromPos
+	local dist = delta.Magnitude
+	if dist < 1 then return true end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local filter = {}
+	if Player.Character then table.insert(filter, Player.Character) end
+	if ignoreChar then table.insert(filter, ignoreChar) end
+	params.FilterDescendantsInstances = filter
+
+	local hit = workspace:Raycast(fromPos, delta.Unit * dist, params)
+	return hit == nil
+end
+
+local function SmoothWaypoints(rawPoints, originPos, targetChar)
+	local pts = {}
+	for i = 2, #rawPoints do
+		table.insert(pts, rawPoints[i])
+	end
+	if #pts <= 2 then return pts end
+
+	-- Cắt bớt waypoint trung gian nếu đường thẳng đã thoáng
+	local simplified = {}
+	local anchor = originPos
+	local i = 1
+	while i <= #pts do
+		local best = i
+		for j = math.min(#pts, i + 4), i + 1, -1 do
+			if HasClearLine(anchor + Vector3.new(0, 2, 0), pts[j].Position + Vector3.new(0, 2, 0), targetChar) then
+				best = j
+				break
+			end
+		end
+		table.insert(simplified, pts[best])
+		anchor = pts[best].Position
+		i = best + 1
+	end
+	return simplified
+end
+
+local function RequestPathTo(startPos, goalPos, targetChar)
 	if PathComputing then return end
 	PathComputing = true
+	LastPathGoalPos = goalPos
 	task.spawn(function()
 		local ok, path = pcall(function()
 			local p = PathfindingService:CreatePath({
 				AgentRadius = Settings.PathAgentRadius,
 				AgentHeight = Settings.PathAgentHeight,
 				AgentCanJump = true,
-				WaypointSpacing = 12
+				WaypointSpacing = Settings.PathWaypointSpacing
 			})
 			p:ComputeAsync(startPos, goalPos)
 			return p
 		end)
 
 		if ok and path and path.Status == Enum.PathStatus.Success then
-			Waypoints = path:GetWaypoints()
-			WaypointIndex = 2
+			Waypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
+			WaypointIndex = 1
 		else
 			Waypoints = { { Position = goalPos, Action = Enum.PathWaypointAction.Walk } }
 			WaypointIndex = 1
@@ -1171,187 +1404,191 @@ local function RequestPathTo(startPos, goalPos)
 	end)
 end
 
-local function CleanupBlacklist()
-	local now = os.clock()
-	for p, expireAt in pairs(BlacklistedTargets) do
-		if p.Parent == nil or now >= expireAt then
-			BlacklistedTargets[p] = nil
-		end
-	end
-end
-
 local function SetTarget(newTarget)
 	if TargetHealthConn then
 		TargetHealthConn:Disconnect()
 		TargetHealthConn = nil
 	end
+	if TargetDiedConn then
+		TargetDiedConn:Disconnect()
+		TargetDiedConn = nil
+	end
 
 	local prevTarget = Target
 	Target = newTarget
-	ChaseStartTime = os.clock()
-	TargetLastHealth = math.huge
 
 	if newTarget ~= prevTarget then
 		table.clear(Waypoints)
 		WaypointIndex = 1
 		LastPathComputeTime = 0
+		LastPathGoalPos = nil
 	end
 
 	if not newTarget then return end
 
 	local char, hum = GetCharacter(newTarget)
 	if hum then
-		TargetLastHealth = hum.Health
+		local lastHp = hum.Health
 		TargetHealthConn = hum.HealthChanged:Connect(function(newHp)
-			if newHp < TargetLastHealth - 0.01 then
-				local dmg = TargetLastHealth - newHp
-				RegisterDamageDealt(dmg)
+			if newHp < lastHp - 0.01 then
+				RegisterDamageDealt(lastHp - newHp)
 			end
-			TargetLastHealth = newHp
+			lastHp = newHp
 
 			if newHp <= 0 then
 				RegisterKill(newTarget)
+				if Target == newTarget then
+					SetTarget(nil)
+				end
 			end
 		end)
 
-		if char then
-			hum.Died:Connect(function()
-				if Target == newTarget then
-					RegisterKill(newTarget)
-				end
-			end)
-		end
+		TargetDiedConn = hum.Died:Connect(function()
+			RegisterKill(newTarget)
+			if Target == newTarget then
+				SetTarget(nil)
+			end
+		end)
 	end
 end
 
-local function GetWeakestTarget(ignoreBlacklisted)
-	local weakest
-	local lowestHealth = math.huge
+-- CHỌN NGẪU NHIÊN (KHÔNG ƯU TIÊN MÁU ÍT NHẤT)
+local function GetRandomTarget()
+	local candidates = {}
 
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= Player then
-			if not (ignoreBlacklisted and BlacklistedTargets[p]) then
-				local _, hum, root = GetCharacter(p)
-				if hum and root
-					and not IsTargetTooHigh(root)
-					and not IsTargetOutOfRange(root)
-					and hum.Health < lowestHealth then
-					weakest = p
-					lowestHealth = hum.Health
-				end
+			local _, hum, root = GetCharacter(p)
+			if hum and root
+				and not IsTargetTooHigh(root)
+				and not IsTargetOutOfRange(root) then
+				table.insert(candidates, p)
 			end
 		end
 	end
 
-	return weakest
+	if #candidates == 0 then return nil end
+	return candidates[math.random(1, #candidates)]
 end
 
-local function ResetIntelligentChase()
-	table.clear(BlacklistedTargets)
-	SetTarget(nil)
-	ChaseStartTime = os.clock()
-	Status.Text = "● RESET 20S"
-	Status.TextColor3 = COLORS.Amber
-
-	local nextTarget = GetWeakestTarget(false)
-	if nextTarget then
-		SetTarget(nextTarget)
-	end
-end
-
+-- CHỈ ĐỔI MỤC TIÊU KHI MỤC TIÊU HIỆN TẠI CHẾT / MẤT / QUÁ XA / QUÁ CAO
 local function UpdateTarget()
-	CleanupBlacklist()
-
 	if Target then
 		local _, _, tRoot = GetCharacter(Target)
 		if not tRoot then
-			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
-			return
-		end
-
-		if IsTargetTooHigh(tRoot) then
+			SetTarget(nil)
+		elseif IsTargetTooHigh(tRoot) then
 			Status.Text = "● HIGH >2X"
 			Status.TextColor3 = COLORS.Amber
-			BlacklistedTargets[Target] = os.clock() + 10
-			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
-			return
-		end
-
-		if IsTargetOutOfRange(tRoot) then
+			SetTarget(nil)
+		elseif IsTargetOutOfRange(tRoot) then
 			Status.Text = "● >1000M SKIP"
 			Status.TextColor3 = COLORS.Amber
-			BlacklistedTargets[Target] = os.clock() + 10
-			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
-			return
+			SetTarget(nil)
 		end
-	else
-		SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
-		return
 	end
 
-	if States.Intelligent and States.Fly and not States.Retreating then
-		local _, hum = GetCharacter(Target)
-		if hum then
-			if hum.Health < TargetLastHealth - 0.01 then
-				RegisterDamageDealt(TargetLastHealth - hum.Health)
-				TargetLastHealth = hum.Health
-			elseif (os.clock() - ChaseStartTime) >= Settings.ChaseTimeout then
-				ResetIntelligentChase()
-			end
+	if not Target then
+		local nextTarget = GetRandomTarget()
+		if nextTarget then
+			SetTarget(nextTarget)
+			Status.Text = "● PIN: " .. nextTarget.Name
+			Status.TextColor3 = COLORS.Red
 		end
 	end
 end
 
-local function MoveTowards(root, destination, dt, lookAtPos, speedOverride)
+local function MoveTowards(root, destination, dt, lookAtPos, speedOverride, smoothAccel)
 	local direction = destination - root.Position
 	local distance = direction.Magnitude
 
 	if distance > 0.05 then
-		local speed = speedOverride or Settings.FlySpeed
-		local step = math.min(speed * dt, distance)
+		local targetSpeed = speedOverride or Settings.FlySpeed
+		if smoothAccel then
+			local alpha = 1 - math.exp(-Settings.PathAccelSmoothness * dt)
+			CurrentMoveSpeed = CurrentMoveSpeed + (targetSpeed - CurrentMoveSpeed) * alpha
+		else
+			CurrentMoveSpeed = targetSpeed
+		end
+
+		local step = math.min(CurrentMoveSpeed * dt, distance)
 		local newPosition = root.Position + direction.Unit * step
 
 		if lookAtPos then
-			root.CFrame = CFrame.lookAt(newPosition, lookAtPos)
+			local desired = CFrame.lookAt(newPosition, lookAtPos)
+			local rotAlpha = smoothAccel and (1 - math.exp(-10 * dt)) or 1
+			root.CFrame = root.CFrame:Lerp(desired, rotAlpha)
 		else
 			root.CFrame = CFrame.new(newPosition) * root.CFrame.Rotation
 		end
 	end
 end
 
-Players.PlayerRemoving:Connect(RemoveESPForPlayer)
+Players.PlayerRemoving:Connect(function(p)
+	RemoveESPForPlayer(p)
+	if Target == p then
+		SetTarget(nil)
+	end
+end)
 
 -- ==========================================
--- UI EFFECT LOOP (XOAY GRADIENT NEON & PULSE)
+-- UI EFFECT LOOP (CẦU VỒNG ĐỔI MÀU + PHÁT SÁNG + BÓNG LOÁNG)
 -- ==========================================
 local gradAngle = 0
+local sheenTimer = 0
 RunService.RenderStepped:Connect(function(dt)
+	local now = os.clock()
 	gradAngle = (gradAngle + dt * 115) % 360
 	for _, grad in ipairs(animatedGradients) do
 		grad.Rotation = gradAngle
 	end
-	local breathe = 0.60 + math.sin(os.clock() * 3.2) * 0.14
-	MainGlow.ImageTransparency = breathe
-	OpenGlow.ImageTransparency = breathe - 0.04
+
+	local breathe = 0.78 + math.sin(now * 3.2) * 0.12
+	MainGlow.BackgroundTransparency = breathe + 0.08
+	OpenGlow.BackgroundTransparency = breathe - 0.06
+
+	local colorCount = #RAINBOW_COLORS - 1
+	local idx = math.floor((now * 2.2) % colorCount) + 1
+	local alpha = (now * 2.2) % 1
+	local c1 = RAINBOW_COLORS[idx]:Lerp(RAINBOW_COLORS[idx + 1], alpha)
+	local c2 = RAINBOW_COLORS[(idx % colorCount) + 1]:Lerp(RAINBOW_COLORS[((idx + 1) % colorCount) + 1], alpha)
+	local c3 = RAINBOW_COLORS[((idx + 1) % colorCount) + 1]:Lerp(RAINBOW_COLORS[((idx + 2) % colorCount) + 1], alpha)
+	local seq = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, c1),
+		ColorSequenceKeypoint.new(0.5, c2),
+		ColorSequenceKeypoint.new(1, c3)
+	})
+
+	for _, item in ipairs(rainbowTargets) do
+		item.bgGrad.Color = seq
+		item.strokeGrad.Color = seq
+		item.bgGrad.Rotation = (now * 90) % 360
+		item.glow.BackgroundColor3 = c2
+		item.glow.BackgroundTransparency = 0.62 + math.sin(now * 6) * 0.18
+	end
+
+	sheenTimer += dt
+	local cycle = (sheenTimer % 2.4) / 2.4
+	local sheenX = -0.65 + cycle * 2.3
+	for _, sheen in ipairs(sheenFrames) do
+		sheen.Position = UDim2.fromScale(sheenX, -0.4)
+	end
 end)
 
 -- ==========================================
--- MAIN LOOP: PATHFIND APPROACH + FLY + ESP + AFK REWARDS
+-- MAIN LOOP: SMOOTH PATHFIND APPROACH + FLY + ESP + AFK REWARDS
 -- ==========================================
 RunService.Heartbeat:Connect(function(dt)
 	local now = os.clock()
 
-	-- Reset chuỗi sát thương nếu quá 3s không gây thêm dmg
 	if States.DmgCounter and Stats.DmgCombo > 0 and (now - Stats.LastDmgTime) >= Settings.DmgComboTimeout then
 		Stats.DmgCombo = 0
 	end
 
-	-- Cập nhật UI chỉ số liên tục (kể cả đếm ngược AFK Reward)
 	if States.AFKRewards or (States.DmgCounter and Stats.DmgCombo > 0) then
 		RefreshAFKStatsUI()
 	end
 
-	-- Cập nhật ESP Player
 	if States.ESP then
 		for _, p in ipairs(Players:GetPlayers()) do
 			if p ~= Player then
@@ -1360,7 +1597,6 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Vòng lặp AFK Rewards
 	if States.AFK and States.AFKRewards and (now - LastAFKRewardTime) >= Settings.AFKRewardInterval then
 		LastAFKRewardTime = now
 		OnAFKRewardTick()
@@ -1369,6 +1605,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local character, humanoid, root = GetCharacter(Player)
 	if not character then
 		LastRootPos = nil
+		CurrentMoveSpeed = 0
 		return
 	end
 
@@ -1376,6 +1613,7 @@ RunService.Heartbeat:Connect(function(dt)
 		States.Retreating = false
 		StallTimer = 0
 		SidestepEndTime = 0
+		CurrentMoveSpeed = 0
 		LastRootPos = root.Position
 		return
 	end
@@ -1389,6 +1627,7 @@ RunService.Heartbeat:Connect(function(dt)
 				SidestepDir = -SidestepDir
 				SidestepEndTime = now + Settings.SidestepDuration
 				StallTimer = 0
+				LastPathComputeTime = 0
 				Status.Text = string.format("● SIDE %s", SidestepDir > 0 and "R" or "L")
 				Status.TextColor3 = COLORS.Amber
 			end
@@ -1409,7 +1648,6 @@ RunService.Heartbeat:Connect(function(dt)
 			Status.TextColor3 = COLORS.Amber
 		elseif States.Retreating and hpRatio >= Settings.ResumeHpRatio then
 			States.Retreating = false
-			ChaseStartTime = os.clock()
 			Status.Text = "● FLY ON"
 			Status.TextColor3 = COLORS.Green
 		end
@@ -1423,32 +1661,33 @@ RunService.Heartbeat:Connect(function(dt)
 			root.Position.Y + Settings.RetreatHeight,
 			root.Position.Z
 		)
-		MoveTowards(root, retreatDestination, dt, nil)
+		MoveTowards(root, retreatDestination, dt, nil, Settings.FlySpeed, true)
 		return
 	end
 
 	UpdateTarget()
 	if not Target then return end
 
-	local _, _, targetRoot = GetCharacter(Target)
+	local targetChar, _, targetRoot = GetCharacter(Target)
 	if not targetRoot then return end
 
 	local distToTarget = (targetRoot.Position - root.Position).Magnitude
 
-	-- Tự tìm đường đi tới kẻ địch (bay chậm đoạn này)
+	-- Tự tìm đường mượt tới kẻ địch (bay chậm đoạn này)
 	if distToTarget > Settings.EngageDistance then
-		if (now - LastPathComputeTime) >= Settings.PathRepathInterval then
+		local goalMoved = (not LastPathGoalPos) or ((targetRoot.Position - LastPathGoalPos).Magnitude > Settings.PathGoalDeadband)
+		if ((now - LastPathComputeTime) >= Settings.PathRepathInterval and goalMoved) or #Waypoints == 0 then
 			LastPathComputeTime = now
-			RequestPathTo(root.Position, targetRoot.Position)
+			RequestPathTo(root.Position, targetRoot.Position, targetChar)
 		end
 
 		local wp = Waypoints[WaypointIndex]
-		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0)) or targetRoot.Position
+		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0)) or (targetRoot.Position + Vector3.new(0, Settings.Height, 0))
 		if wp and wp.Action == Enum.PathWaypointAction.Jump then
-			navGoal += Vector3.new(0, 7, 0)
+			navGoal += Vector3.new(0, 4.5, 0)
 		end
 
-		if (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints then
+		if wp and (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints then
 			WaypointIndex += 1
 			wp = Waypoints[WaypointIndex]
 			if wp then
@@ -1456,8 +1695,18 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 
-		MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed)
-		Status.Text = "● PATHING..."
+		if now < SidestepEndTime then
+			local dir = (navGoal - root.Position)
+			if dir.Magnitude > 0.01 then
+				local rightVec = dir.Unit:Cross(Vector3.new(0, 1, 0))
+				if rightVec.Magnitude > 0.01 then
+					navGoal += rightVec.Unit * (SidestepDir * Settings.SidestepDistance * 0.5)
+				end
+			end
+		end
+
+		MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
+		Status.Text = "● PATH SMOOTH"
 		Status.TextColor3 = COLORS.Neon
 		return
 	end
@@ -1478,7 +1727,7 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	MoveTowards(root, destination, dt, targetRoot.Position)
+	MoveTowards(root, destination, dt, targetRoot.Position, Settings.FlySpeed, false)
 end)
 
 -- CAMERA LOCK (PREDICTIVE + SMOOTH CLAMPED TURN)
@@ -1537,4 +1786,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V4.1 LOADED")
+print("HHBD DANIEL SYSTEM V4.3 LOADED")
