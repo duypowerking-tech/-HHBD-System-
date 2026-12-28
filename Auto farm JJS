@@ -27,8 +27,10 @@ local Settings = {
 	OrbitHeightBoost = 1.2, -- Độ nâng thêm khi xoay quanh mục tiêu
 
 	-- Intelligent hunt rules
-	MaxHuntDistance = 1000, -- Xa hơn 1000m -> không săn
-	TeleportOnHuntStart = true, -- Bắt đầu săn mục tiêu mới -> TP lập tức rồi bay dí
+	MaxHuntDistance = 1000,   -- Xa hơn 1000m -> không săn
+	SkyAscendHeight = 450,      -- Độ cao bay lên tối đa khi bắt đầu săn
+	SkyAscendReachThreshold = 18,
+	DiveSpeedMultiplier = 2.2,  -- Hệ số tốc độ khi lao xuống mục tiêu
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
@@ -77,7 +79,8 @@ local TargetLastHealth = math.huge
 local TargetHealthConn
 local BlacklistedTargets = {}
 local OrbitAngle = 0
-local PendingTeleportTarget
+local HuntPhase = "None" -- "None" | "Ascend" | "Dive" | "Engage"
+local HuntApexY = 0
 
 -- DMG Counter & Kill/Coin Stats
 local Stats = {
@@ -854,9 +857,9 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 		States.Retreating = false
 		SidestepEndTime = 0
 		StallTimer = 0
-		PendingTeleportTarget = nil
-	elseif Target and States.Intelligent and Settings.TeleportOnHuntStart then
-		PendingTeleportTarget = Target
+		HuntPhase = "None"
+	elseif Target and States.Intelligent then
+		HuntPhase = "Ascend"
 	end
 end)
 CreateAttackModeSelector()
@@ -867,11 +870,11 @@ end)
 CreateButton("SMART", "Intelligent", true, false, function(isOn)
 	if isOn then
 		ChaseStartTime = os.clock()
-		if States.Fly and Target and Settings.TeleportOnHuntStart then
-			PendingTeleportTarget = Target
+		if States.Fly and Target then
+			HuntPhase = "Ascend"
 		end
 	else
-		PendingTeleportTarget = nil
+		HuntPhase = "None"
 	end
 end)
 
@@ -944,6 +947,9 @@ CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v)
 end)
 CreateNumberInput("ORB RAD", Settings.OrbitRadius, 2, 35, "", function(v)
 	Settings.OrbitRadius = v
+end)
+CreateNumberInput("SKY H", Settings.SkyAscendHeight, 80, 1200, "", function(v)
+	Settings.SkyAscendHeight = v
 end)
 CreateNumberInput("HP RET", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
 	Settings.RetreatHpRatio = v / 100
@@ -1140,12 +1146,16 @@ local function SetTarget(newTarget)
 	TargetLastHealth = math.huge
 
 	if not newTarget then
-		PendingTeleportTarget = nil
+		HuntPhase = "None"
 		return
 	end
 
-	if newTarget ~= prevTarget and States.Intelligent and Settings.TeleportOnHuntStart then
-		PendingTeleportTarget = newTarget
+	if newTarget ~= prevTarget and States.Intelligent then
+		HuntPhase = "Ascend"
+		local _, _, myRoot = GetCharacter(Player)
+		local _, _, tRoot = GetCharacter(newTarget)
+		local baseY = math.max(myRoot and myRoot.Position.Y or 0, tRoot and tRoot.Position.Y or 0)
+		HuntApexY = baseY + Settings.SkyAscendHeight
 	end
 
 	local char, hum = GetCharacter(newTarget)
@@ -1251,12 +1261,13 @@ local function UpdateTarget()
 	end
 end
 
-local function MoveTowards(root, destination, dt, lookAtPos)
+local function MoveTowards(root, destination, dt, lookAtPos, speedOverride)
 	local direction = destination - root.Position
 	local distance = direction.Magnitude
 
 	if distance > 0.05 then
-		local step = math.min(Settings.FlySpeed * dt, distance)
+		local speed = speedOverride or Settings.FlySpeed
+		local step = math.min(speed * dt, distance)
 		local newPosition = root.Position + direction.Unit * step
 
 		if lookAtPos then
@@ -1324,7 +1335,7 @@ RunService.Heartbeat:Connect(function(dt)
 		States.Retreating = false
 		StallTimer = 0
 		SidestepEndTime = 0
-		PendingTeleportTarget = nil
+		HuntPhase = "None"
 		LastRootPos = root.Position
 		return
 	end
@@ -1382,17 +1393,32 @@ RunService.Heartbeat:Connect(function(dt)
 	local _, _, targetRoot = GetCharacter(Target)
 	if not targetRoot then return end
 
-	-- TP lập tức đến kẻ địch khi bắt đầu săn (nếu bật Intelligent)
-	if States.Intelligent and Settings.TeleportOnHuntStart and PendingTeleportTarget == Target then
-		PendingTeleportTarget = nil
-		local tpDest = ComputeAttackDestination(targetRoot)
-		root.CFrame = CFrame.lookAt(tpDest, targetRoot.Position)
-		LastRootPos = root.Position
-		StallTimer = 0
-		SidestepEndTime = 0
-		Status.Text = "● TP HUNT START"
-		Status.TextColor3 = COLORS.Neon
-		return
+	-- Intelligent: Bay cao lên đỉnh ngay khi bắt đầu săn -> lao xuống mục tiêu
+	if States.Intelligent then
+		if HuntPhase == "Ascend" then
+			local apexY = math.max(HuntApexY, targetRoot.Position.Y + Settings.SkyAscendHeight)
+			local skyDest = Vector3.new(root.Position.X, apexY, root.Position.Z)
+			-- Đẩy nhanh lên độ cao tối đa ngay lập tức
+			MoveTowards(root, skyDest, dt, targetRoot.Position, math.max(Settings.FlySpeed * 6, 1200))
+			Status.Text = "● SKY ASCEND"
+			Status.TextColor3 = COLORS.Neon
+			if math.abs(apexY - root.Position.Y) <= Settings.SkyAscendReachThreshold then
+				HuntPhase = "Dive"
+			end
+			return
+		elseif HuntPhase == "Dive" then
+			if Settings.AttackMode == "Orbit" then
+				OrbitAngle += Settings.OrbitSpeed * dt
+			end
+			local diveDest = ComputeAttackDestination(targetRoot)
+			MoveTowards(root, diveDest, dt, targetRoot.Position, Settings.FlySpeed * Settings.DiveSpeedMultiplier)
+			Status.Text = "● DIVE ATTACK"
+			Status.TextColor3 = COLORS.NeonPurple
+			if (diveDest - root.Position).Magnitude <= math.max(Settings.OrbitRadius + 4, 14) then
+				HuntPhase = "Engage"
+			end
+			return
+		end
 	end
 
 	if Settings.AttackMode == "Orbit" then
