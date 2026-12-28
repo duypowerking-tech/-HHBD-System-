@@ -1,27 +1,47 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V4.1 (FULL) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
--- SETTINGS
-local FLY_SPEED = 160
-local DISTANCE = 2
-local HEIGHT = 0
-local AIM_HEIGHT = 1
+-- THAY ASSET ID ẢNH SAU KHI UPLOAD LÊN ROBLOX STUDIO
+local OPEN_BUTTON_IMAGE = "rbxassetid://120128321821151"
 
--- LOW HP RETREAT SETTINGS
-local RETREAT_HP_RATIO = 0.30 -- Dưới 30% máu -> bay lên cao
-local RESUME_HP_RATIO = 0.65  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
-local RETREAT_HEIGHT = 180    -- Độ cao bay lên khi rút lui
+-- SETTINGS (có thể chỉnh trực tiếp trên GUI)
+local Settings = {
+	FlySpeed = 160,
+	Distance = 2,
+	Height = 0,
+	AimHeight = 1,
 
--- INTELLIGENT TARGETING SETTINGS
-local CHASE_TIMEOUT = 20      -- Sau 20s không gây sát thương -> đổi mục tiêu
-local BLACKLIST_DURATION = 45 -- Tạm bỏ qua mục tiêu cũ (giây)
+	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
+	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
+	RetreatHeight = 180,   -- Độ cao bay lên khi rút lui
+
+	ChaseTimeout = 20,     -- Sau 20s không gây dmg -> tự reset INTELLIGENT
+	BlacklistDuration = 45,
+
+	-- Obstacle / Stall detection
+	StallSpeedThreshold = 28,
+	StallTriggerTime = 0.45,
+	SidestepDuration = 0.85,
+	SidestepDistance = 14,
+
+	-- Height filter (mục tiêu cao hơn 2 lần cơ thể -> bỏ qua)
+	MaxHeightMultiplier = 2,
+
+	-- AFK Rewards interval (giây)
+	AFKRewardInterval = 60,
+
+	-- DMG Counter & Kill/Coin economy
+	DmgComboTimeout = 3,
+	CoinsPerKill = 5
+}
 
 -- STATES
 local States = {
@@ -29,54 +49,69 @@ local States = {
 	Aim = false,
 	Survival = true,
 	Intelligent = true,
-	Retreating = false
+	Retreating = false,
+
+	-- AFK & Sub-features
+	AFK = false,
+	NoRender = false,
+	AFKRewards = false,
+	ESP = false,
+	DmgCounter = true,
+	KillCounter = true
 }
 
 local Target
 local ChaseStartTime = 0
 local TargetLastHealth = math.huge
 local TargetHealthConn
-local BlacklistedTargets = {} -- [Player] = expireTimestamp
+local BlacklistedTargets = {}
+
+-- DMG Counter & Kill/Coin Stats
+local Stats = {
+	DmgCombo = 0,
+	DmgTotal = 0,
+	LastDmgTime = 0,
+	Kills = 0,
+	Coins = 0
+}
+local CountedDeadTargets = setmetatable({}, { __mode = "k" })
+
+-- Stall / Sidestep state
+local StallTimer = 0
+local SidestepEndTime = 0
+local SidestepDir = 1
+local LastRootPos
+
+-- AFK / ESP tracking
+local IdledConn
+local ESPObjects = {} -- [Player] = { Highlight = ..., Billboard = ... }
+local LastAFKRewardTime = 0
 
 local COLORS = {
-	Background = Color3.fromRGB(12, 14, 24),
-	Panel = Color3.fromRGB(22, 26, 42),
-	PanelLight = Color3.fromRGB(32, 38, 60),
-	Neon = Color3.fromRGB(0, 215, 255),
-	NeonDeep = Color3.fromRGB(115, 92, 255),
-	Green = Color3.fromRGB(32, 214, 142),
-	Red = Color3.fromRGB(232, 72, 96),
-	White = Color3.fromRGB(242, 247, 255),
-	Gray = Color3.fromRGB(125, 138, 162),
-	Amber = Color3.fromRGB(250, 182, 48)
+	Background = Color3.fromRGB(15, 17, 26),
+	Panel = Color3.fromRGB(25, 28, 42),
+	InputBG = Color3.fromRGB(19, 22, 34),
+	Neon = Color3.fromRGB(0, 210, 255),
+	Green = Color3.fromRGB(30, 200, 130),
+	Red = Color3.fromRGB(220, 65, 85),
+	White = Color3.fromRGB(240, 245, 255),
+	Gray = Color3.fromRGB(115, 125, 145),
+	Amber = Color3.fromRGB(245, 175, 45)
 }
 
-local function Tween(object, properties, duration, style)
+local function Tween(object, properties, duration)
 	local tween = TweenService:Create(
 		object,
-		TweenInfo.new(
-			duration or 0.25,
-			style or Enum.EasingStyle.Quint,
-			Enum.EasingDirection.Out
-		),
+		TweenInfo.new(duration or 0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
 		properties
 	)
 	tween:Play()
 	return tween
 end
 
-local function AddGradient(parent, c0, c1, rotation)
-	local grad = Instance.new("UIGradient")
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, c0),
-		ColorSequenceKeypoint.new(1, c1)
-	})
-	grad.Rotation = rotation or 90
-	grad.Parent = parent
-	return grad
-end
-
+-- ==========================================
 -- GUI ROOT
+-- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "HHBD_FlySystem"
 ScreenGui.ResetOnSpawn = false
@@ -84,321 +119,502 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 100
 ScreenGui.Parent = PlayerGui
 
--- LOADING SCREEN (UPGRADED)
-local Loading = Instance.new("Frame")
-Loading.Size = UDim2.fromScale(1, 1)
-Loading.BackgroundColor3 = COLORS.Background
-Loading.BorderSizePixel = 0
-Loading.Parent = ScreenGui
-AddGradient(Loading, Color3.fromRGB(10, 12, 22), Color3.fromRGB(20, 24, 44), 135)
-
-local GlowOrb = Instance.new("Frame")
-GlowOrb.Size = UDim2.fromOffset(260, 260)
-GlowOrb.AnchorPoint = Vector2.new(0.5, 0.5)
-GlowOrb.Position = UDim2.fromScale(0.5, 0.44)
-GlowOrb.BackgroundColor3 = COLORS.Neon
-GlowOrb.BackgroundTransparency = 0.92
-GlowOrb.BorderSizePixel = 0
-GlowOrb.Parent = Loading
-Instance.new("UICorner", GlowOrb).CornerRadius = UDim.new(1, 0)
-
-local LoadingCard = Instance.new("Frame")
-LoadingCard.Size = UDim2.fromOffset(360, 210)
-LoadingCard.AnchorPoint = Vector2.new(0.5, 0.5)
-LoadingCard.Position = UDim2.fromScale(0.5, 0.46)
-LoadingCard.BackgroundColor3 = COLORS.Panel
-LoadingCard.BackgroundTransparency = 0.15
-LoadingCard.BorderSizePixel = 0
-LoadingCard.Parent = Loading
-Instance.new("UICorner", LoadingCard).CornerRadius = UDim.new(0, 18)
-
-local CardStroke = Instance.new("UIStroke")
-CardStroke.Color = COLORS.Neon
-CardStroke.Thickness = 1.5
-CardStroke.Transparency = 0.35
-CardStroke.Parent = LoadingCard
-AddGradient(CardStroke, COLORS.Neon, COLORS.NeonDeep, 0)
-
-local LoadingTitle = Instance.new("TextLabel")
-LoadingTitle.Size = UDim2.new(1, -24, 0, 44)
-LoadingTitle.Position = UDim2.fromOffset(12, 22)
-LoadingTitle.BackgroundTransparency = 1
-LoadingTitle.Text = "HHBD DANIEL"
-LoadingTitle.TextColor3 = COLORS.White
-LoadingTitle.TextSize = 30
-LoadingTitle.Font = Enum.Font.GothamBlack
-LoadingTitle.Parent = LoadingCard
-
-local LoadingSub = Instance.new("TextLabel")
-LoadingSub.Size = UDim2.new(1, -24, 0, 24)
-LoadingSub.Position = UDim2.fromOffset(12, 66)
-LoadingSub.BackgroundTransparency = 1
-LoadingSub.Text = "INITIALIZING DARK NEON CORE..."
-LoadingSub.TextColor3 = COLORS.Neon
-LoadingSub.TextSize = 12
-LoadingSub.Font = Enum.Font.GothamBold
-LoadingSub.Parent = LoadingCard
-
-local BarBG = Instance.new("Frame")
-BarBG.Size = UDim2.new(0.82, 0, 0, 12)
-BarBG.Position = UDim2.new(0.09, 0, 0, 114)
-BarBG.BackgroundColor3 = COLORS.Background
-BarBG.BorderSizePixel = 0
-BarBG.ClipsDescendants = true
-BarBG.Parent = LoadingCard
-Instance.new("UICorner", BarBG).CornerRadius = UDim.new(1, 0)
-
-local Bar = Instance.new("Frame")
-Bar.Size = UDim2.new(0, 0, 1, 0)
-Bar.BackgroundColor3 = COLORS.White
-Bar.BorderSizePixel = 0
-Bar.Parent = BarBG
-Instance.new("UICorner", Bar).CornerRadius = UDim.new(1, 0)
-AddGradient(Bar, COLORS.Neon, COLORS.Green, 0)
-
-local Percent = Instance.new("TextLabel")
-Percent.Size = UDim2.new(1, -24, 0, 24)
-Percent.Position = UDim2.fromOffset(12, 138)
-Percent.BackgroundTransparency = 1
-Percent.Text = "0%"
-Percent.TextColor3 = COLORS.White
-Percent.TextSize = 14
-Percent.Font = Enum.Font.GothamBlack
-Percent.Parent = LoadingCard
-
-local LoadingHint = Instance.new("TextLabel")
-LoadingHint.Size = UDim2.new(1, -24, 0, 20)
-LoadingHint.Position = UDim2.fromOffset(12, 168)
-LoadingHint.BackgroundTransparency = 1
-LoadingHint.Text = "SURVIVAL 30/65% • INTELLIGENT 20S ROTATE"
-LoadingHint.TextColor3 = COLORS.Gray
-LoadingHint.TextSize = 10
-LoadingHint.Font = Enum.Font.GothamBold
-LoadingHint.Parent = LoadingCard
-
-local TikTok = Instance.new("TextLabel")
-TikTok.Size = UDim2.new(1, 0, 0, 30)
-TikTok.Position = UDim2.new(0, 0, 0.9, 0)
-TikTok.BackgroundTransparency = 1
-TikTok.Text = "TikTok: @hhbd_daniel"
-TikTok.TextColor3 = COLORS.White
-TikTok.TextSize = 14
-TikTok.Font = Enum.Font.GothamBold
-TikTok.Parent = Loading
-
--- MAIN PANEL (UPGRADED)
-local PANEL_OPEN_SIZE = UDim2.fromOffset(264, 356)
-local PANEL_CLOSED_SIZE = UDim2.fromOffset(236, 320)
+-- MAIN PANEL
+local PANEL_OPEN_SIZE = UDim2.fromOffset(355, 510)
+local PANEL_CLOSED_SIZE = UDim2.fromOffset(300, 380)
 
 local Main = Instance.new("Frame")
 Main.Size = PANEL_OPEN_SIZE
-Main.Position = UDim2.new(0.5, -132, 0.5, -178)
+Main.Position = UDim2.new(0.5, -177, 0.5, -255)
 Main.BackgroundColor3 = COLORS.Background
 Main.BorderSizePixel = 0
-Main.Visible = false
+Main.Visible = true
 Main.ClipsDescendants = true
 Main.Parent = ScreenGui
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 16)
-AddGradient(Main, COLORS.Background, COLORS.Panel, 160)
 
 local Stroke = Instance.new("UIStroke")
 Stroke.Color = COLORS.Neon
-Stroke.Thickness = 1.6
-Stroke.Transparency = 0.2
+Stroke.Thickness = 1.8
+Stroke.Transparency = 0.15
 Stroke.Parent = Main
-AddGradient(Stroke, COLORS.Neon, COLORS.NeonDeep, 35)
 
 -- HEADER
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 54)
+Header.Size = UDim2.new(1, 0, 0, 58)
 Header.BackgroundColor3 = COLORS.Panel
 Header.BorderSizePixel = 0
 Header.Parent = Main
-AddGradient(Header, COLORS.PanelLight, COLORS.Panel, 90)
-
-local AccentBar = Instance.new("Frame")
-AccentBar.Size = UDim2.new(0, 4, 0.62, 0)
-AccentBar.Position = UDim2.new(0, 10, 0.19, 0)
-AccentBar.BackgroundColor3 = COLORS.Neon
-AccentBar.BorderSizePixel = 0
-AccentBar.Parent = Header
-Instance.new("UICorner", AccentBar).CornerRadius = UDim.new(1, 0)
 
 local HeaderTitle = Instance.new("TextLabel")
-HeaderTitle.Size = UDim2.new(1, -66, 1, 0)
-HeaderTitle.Position = UDim2.fromOffset(22, 0)
+HeaderTitle.Size = UDim2.new(1, -64, 1, 0)
+HeaderTitle.Position = UDim2.fromOffset(14, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY SYSTEM"
-HeaderTitle.TextColor3 = COLORS.White
-HeaderTitle.TextSize = 14
+HeaderTitle.Text = "HHBD / FLY SYSTEM V4.1"
+HeaderTitle.TextColor3 = COLORS.Neon
+HeaderTitle.TextSize = 17
 HeaderTitle.Font = Enum.Font.GothamBlack
 HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
 HeaderTitle.Parent = Header
 
 local Close = Instance.new("TextButton")
-Close.Size = UDim2.fromOffset(34, 34)
-Close.Position = UDim2.new(1, -44, 0.5, -17)
+Close.Size = UDim2.fromOffset(38, 38)
+Close.Position = UDim2.new(1, -48, 0, 10)
 Close.BackgroundColor3 = COLORS.Red
 Close.Text = "×"
 Close.TextColor3 = COLORS.White
-Close.TextSize = 24
+Close.TextSize = 26
 Close.Font = Enum.Font.GothamBold
 Close.Parent = Header
-Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 9)
+Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 10)
 
--- STATUS & HP MONITOR
-local StatusCard = Instance.new("Frame")
-StatusCard.Size = UDim2.new(1, -24, 0, 48)
-StatusCard.Position = UDim2.fromOffset(12, 64)
-StatusCard.BackgroundColor3 = COLORS.Panel
-StatusCard.BorderSizePixel = 0
-StatusCard.Parent = Main
-Instance.new("UICorner", StatusCard).CornerRadius = UDim.new(0, 10)
-
-local StatusStroke = Instance.new("UIStroke")
-StatusStroke.Color = COLORS.Gray
-StatusStroke.Thickness = 1
-StatusStroke.Transparency = 0.65
-StatusStroke.Parent = StatusCard
-
+-- STATUS
 local Status = Instance.new("TextLabel")
-Status.Size = UDim2.new(1, -16, 0, 18)
-Status.Position = UDim2.fromOffset(8, 5)
+Status.Size = UDim2.new(1, -24, 0, 28)
+Status.Position = UDim2.fromOffset(12, 62)
 Status.BackgroundTransparency = 1
 Status.Text = "● SYSTEM READY"
 Status.TextColor3 = COLORS.Green
-Status.TextSize = 10
+Status.TextSize = 12
 Status.Font = Enum.Font.GothamBold
 Status.TextXAlignment = Enum.TextXAlignment.Left
-Status.Parent = StatusCard
+Status.Parent = Main
 
-local HpText = Instance.new("TextLabel")
-HpText.Size = UDim2.new(0.6, 0, 0, 14)
-HpText.Position = UDim2.fromOffset(8, 26)
-HpText.BackgroundTransparency = 1
-HpText.Text = "HP: 100%"
-HpText.TextColor3 = COLORS.White
-HpText.TextSize = 10
-HpText.Font = Enum.Font.GothamBold
-HpText.TextXAlignment = Enum.TextXAlignment.Left
-HpText.Parent = StatusCard
+-- CONTENT SCROLL
+local Content = Instance.new("ScrollingFrame")
+Content.Size = UDim2.new(1, -16, 1, -100)
+Content.Position = UDim2.fromOffset(8, 92)
+Content.BackgroundTransparency = 1
+Content.BorderSizePixel = 0
+Content.ScrollBarThickness = 5
+Content.ScrollBarImageColor3 = COLORS.Neon
+Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Content.CanvasSize = UDim2.new(0, 0, 0, 0)
+Content.Parent = Main
 
-local HpBarBG = Instance.new("Frame")
-HpBarBG.Size = UDim2.new(0, 88, 0, 7)
-HpBarBG.Position = UDim2.new(1, -96, 0, 30)
-HpBarBG.BackgroundColor3 = COLORS.Background
-HpBarBG.BorderSizePixel = 0
-HpBarBG.Parent = StatusCard
-Instance.new("UICorner", HpBarBG).CornerRadius = UDim.new(1, 0)
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 9)
+ListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = Content
 
-local HpBar = Instance.new("Frame")
-HpBar.Size = UDim2.new(1, 0, 1, 0)
-HpBar.BackgroundColor3 = COLORS.Green
-HpBar.BorderSizePixel = 0
-HpBar.Parent = HpBarBG
-Instance.new("UICorner", HpBar).CornerRadius = UDim.new(1, 0)
+local UIPadding = Instance.new("UIPadding")
+UIPadding.PaddingBottom = UDim.new(0, 14)
+UIPadding.Parent = Content
 
--- BUTTONS
+-- ==========================================
+-- ESP & AFK FUNCTIONS
+-- ==========================================
+local function RemoveESPForPlayer(p)
+	local data = ESPObjects[p]
+	if data then
+		if data.Highlight then data.Highlight:Destroy() end
+		if data.Billboard then data.Billboard:Destroy() end
+		ESPObjects[p] = nil
+	end
+end
+
+local function ClearAllESP()
+	for p in pairs(ESPObjects) do
+		RemoveESPForPlayer(p)
+	end
+end
+
+local function ApplyESPForPlayer(p)
+	if p == Player then return end
+	if not States.ESP then return end
+
+	local char = p.Character
+	if not char then return end
+	local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not head or not hum or hum.Health <= 0 then
+		RemoveESPForPlayer(p)
+		return
+	end
+
+	local existing = ESPObjects[p]
+	if existing and existing.Highlight and existing.Highlight.Parent == char then
+		if existing.TextLabel then
+			local myRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+			local distText = ""
+			if myRoot then
+				local dist = math.floor((head.Position - myRoot.Position).Magnitude)
+				distText = string.format(" [%dm]", dist)
+			end
+			existing.TextLabel.Text = string.format("%s%s\nHP: %d/%d", p.Name, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
+		end
+		return
+	end
+
+	RemoveESPForPlayer(p)
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "HHBD_ESP_Highlight"
+	highlight.FillColor = COLORS.Neon
+	highlight.OutlineColor = COLORS.White
+	highlight.FillTransparency = 0.72
+	highlight.OutlineTransparency = 0.1
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.Adornee = char
+	highlight.Parent = char
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "HHBD_ESP_Tag"
+	billboard.Size = UDim2.fromOffset(140, 42)
+	billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+	billboard.AlwaysOnTop = true
+	billboard.Adornee = head
+	billboard.Parent = head
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.TextColor3 = COLORS.Neon
+	label.TextStrokeTransparency = 0.3
+	label.TextSize = 12
+	label.Font = Enum.Font.GothamBold
+	label.Text = p.Name
+	label.Parent = billboard
+
+	ESPObjects[p] = {
+		Highlight = highlight,
+		Billboard = billboard,
+		TextLabel = label
+	}
+end
+
+local function SetAntiAFK(enabled)
+	if IdledConn then
+		IdledConn:Disconnect()
+		IdledConn = nil
+	end
+
+	if enabled then
+		IdledConn = Player.Idled:Connect(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+			Status.Text = "● ANTI-AFK: PREVENTED 20M KICK"
+			Status.TextColor3 = COLORS.Green
+		end)
+	end
+end
+
+local function SetNoRender(enabled)
+	pcall(function()
+		RunService:Set3dRenderingEnabled(not enabled)
+	end)
+end
+
+local function OnAFKRewardTick()
+	-- Ví dụ hook nhận thưởng của game:
+	-- local rem = game:GetService("ReplicatedStorage"):FindFirstChild("ClaimAFKReward")
+	-- if rem then rem:FireServer() end
+	Status.Text = "● AFK REWARDS: TICK CHECKED"
+	Status.TextColor3 = COLORS.Neon
+end
+
+-- ==========================================
+-- DMG COUNTER & KILLED COUNTER LOGIC
+-- ==========================================
+local AFKStatsLabel
+
+local function RefreshAFKStatsUI()
+	if not AFKStatsLabel then return end
+	local now = os.clock()
+	local left = math.max(0, Settings.DmgComboTimeout - (now - Stats.LastDmgTime))
+	local comboText = States.DmgCounter and string.format("%.0f (%.1fs)", Stats.DmgCombo, left) or "OFF"
+	local killText = States.KillCounter and tostring(Stats.Kills) or "OFF"
+	AFKStatsLabel.Text = string.format(
+		"DMG COMBO: %s  |  KILLS: %s  |  COINS: %d",
+		comboText,
+		killText,
+		Stats.Coins
+	)
+end
+
+local function RegisterDamageDealt(amount)
+	if amount <= 0 then return end
+	ChaseStartTime = os.clock()
+	if States.DmgCounter then
+		Stats.DmgCombo += amount
+		Stats.DmgTotal += amount
+		Stats.LastDmgTime = os.clock()
+		RefreshAFKStatsUI()
+	end
+end
+
+local function RegisterKill(playerObj)
+	if not States.KillCounter then return end
+	if playerObj and CountedDeadTargets[playerObj] then return end
+	if playerObj then
+		CountedDeadTargets[playerObj] = true
+	end
+	Stats.Kills += 1
+	Stats.Coins += Settings.CoinsPerKill
+	RefreshAFKStatsUI()
+	Status.Text = string.format("● KILL +1 (+%d COINS) | TOTAL: %d", Settings.CoinsPerKill, Stats.Kills)
+	Status.TextColor3 = COLORS.Green
+end
+
+-- ==========================================
+-- UI BUILDERS
+-- ==========================================
+local layoutIdx = 0
+local function NextOrder()
+	layoutIdx += 1
+	return layoutIdx
+end
+
+local function CreateSectionHeader(titleText)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -14, 0, 22)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = titleText
+	lbl.TextColor3 = COLORS.Neon
+	lbl.TextSize = 11
+	lbl.Font = Enum.Font.GothamBlack
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.LayoutOrder = NextOrder()
+	lbl.Parent = Content
+	return lbl
+end
+
 local Buttons = {}
 
-local function CreateButton(name, key, y, defaultEnabled)
+local function CreateButton(name, key, defaultEnabled, isSubItem, onToggle)
+	local enabled = defaultEnabled == true
+	States[key] = enabled
+
+	local widthOffset = isSubItem and -26 or -10
+	local height = isSubItem and 38 or 46
+
 	local Button = Instance.new("TextButton")
-	Button.Size = UDim2.new(1, -24, 0, 44)
-	Button.Position = UDim2.fromOffset(12, y)
-	Button.BackgroundColor3 = COLORS.Panel
+	Button.Size = UDim2.new(1, widthOffset, 0, height)
+	Button.BackgroundColor3 = isSubItem and COLORS.InputBG or COLORS.Panel
 	Button.Text = ""
 	Button.AutoButtonColor = false
-	Button.Parent = Main
-	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 10)
+	Button.LayoutOrder = NextOrder()
+	Button.Parent = Content
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 9)
 
 	local ButtonStroke = Instance.new("UIStroke")
-	ButtonStroke.Color = defaultEnabled and COLORS.Neon or COLORS.Gray
-	ButtonStroke.Thickness = 1.2
-	ButtonStroke.Transparency = defaultEnabled and 0.2 or 0.65
+	ButtonStroke.Color = enabled and COLORS.Neon or COLORS.Gray
+	ButtonStroke.Transparency = enabled and 0.15 or 0.65
 	ButtonStroke.Parent = Button
 
 	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.68, 0, 1, 0)
-	Label.Position = UDim2.fromOffset(12, 0)
+	Label.Size = UDim2.new(0.65, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(isSubItem and 16 or 14, 0)
 	Label.BackgroundTransparency = 1
-	Label.Text = name
-	Label.TextColor3 = COLORS.White
-	Label.TextSize = 12
+	Label.Text = isSubItem and ("↳ " .. name) or name
+	Label.TextColor3 = isSubItem and COLORS.Gray or COLORS.White
+	Label.TextSize = isSubItem and 12 or 14
 	Label.Font = Enum.Font.GothamBold
 	Label.TextXAlignment = Enum.TextXAlignment.Left
 	Label.Parent = Button
 
+	if enabled and isSubItem then
+		Label.TextColor3 = COLORS.White
+	end
+
 	local Indicator = Instance.new("TextLabel")
-	Indicator.Size = UDim2.new(0, 64, 0, 26)
-	Indicator.Position = UDim2.new(1, -76, 0.5, -13)
-	Indicator.BackgroundColor3 = defaultEnabled and COLORS.Green or COLORS.Red
-	Indicator.Text = defaultEnabled and "ON" or "OFF"
+	Indicator.Size = UDim2.new(0, isSubItem and 62 or 72, 0, isSubItem and 24 or 28)
+	Indicator.Position = UDim2.new(1, isSubItem and -72 or -84, 0.5, isSubItem and -12 or -14)
+	Indicator.BackgroundColor3 = enabled and COLORS.Green or COLORS.Red
+	Indicator.Text = enabled and "ON" or "OFF"
 	Indicator.TextColor3 = COLORS.White
-	Indicator.TextSize = 11
+	Indicator.TextSize = isSubItem and 11 or 12
 	Indicator.Font = Enum.Font.GothamBold
 	Indicator.Parent = Button
 	Instance.new("UICorner", Indicator).CornerRadius = UDim.new(0, 7)
 
-	Buttons[key] = {
-		Button = Button,
-		Indicator = Indicator,
-		Stroke = ButtonStroke
-	}
-
-	Button.MouseEnter:Connect(function()
-		Tween(Button, { BackgroundColor3 = COLORS.PanelLight }, 0.15)
-	end)
-
-	Button.MouseLeave:Connect(function()
-		Tween(Button, { BackgroundColor3 = COLORS.Panel }, 0.15)
-	end)
+	Buttons[key] = { Button = Button, Indicator = Indicator, Stroke = ButtonStroke, Label = Label }
 
 	Button.Activated:Connect(function()
 		States[key] = not States[key]
-		local enabled = States[key]
+		local isOn = States[key]
 
-		Indicator.Text = enabled and "ON" or "OFF"
-		Tween(Indicator, {
-			BackgroundColor3 = enabled and COLORS.Green or COLORS.Red
-		})
-
+		Indicator.Text = isOn and "ON" or "OFF"
+		Tween(Indicator, { BackgroundColor3 = isOn and COLORS.Green or COLORS.Red })
 		Tween(ButtonStroke, {
-			Color = enabled and COLORS.Neon or COLORS.Gray,
-			Transparency = enabled and 0.2 or 0.65
+			Color = isOn and COLORS.Neon or COLORS.Gray,
+			Transparency = isOn and 0.15 or 0.65
 		})
-
-		if key == "Fly" and not enabled then
-			States.Retreating = false
-		elseif key == "Survival" and not enabled then
-			States.Retreating = false
-		elseif key == "Intelligent" and enabled and Target then
-			ChaseStartTime = os.clock()
+		if isSubItem then
+			Label.TextColor3 = isOn and COLORS.White or COLORS.Gray
 		end
 
-		Status.Text = enabled
+		if onToggle then
+			onToggle(isOn)
+		end
+
+		RefreshAFKStatsUI()
+
+		Status.Text = isOn
 			and "● " .. string.upper(name) .. " ENABLED"
 			or "● " .. string.upper(name) .. " DISABLED"
-		Status.TextColor3 = enabled and COLORS.Green or COLORS.Gray
+		Status.TextColor3 = isOn and COLORS.Green or COLORS.Gray
+	end)
+
+	return Button
+end
+
+local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix, onChanged)
+	local Row = Instance.new("Frame")
+	Row.Size = UDim2.new(1, -10, 0, 46)
+	Row.BackgroundColor3 = COLORS.Panel
+	Row.BorderSizePixel = 0
+	Row.LayoutOrder = NextOrder()
+	Row.Parent = Content
+	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 10)
+
+	local RowStroke = Instance.new("UIStroke")
+	RowStroke.Color = COLORS.Gray
+	RowStroke.Transparency = 0.6
+	RowStroke.Parent = Row
+
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(0.58, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(14, 0)
+	Label.BackgroundTransparency = 1
+	Label.Text = labelText
+	Label.TextColor3 = COLORS.White
+	Label.TextSize = 13
+	Label.Font = Enum.Font.GothamBold
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.Parent = Row
+
+	local Box = Instance.new("TextBox")
+	Box.Size = UDim2.new(0, 96, 0, 30)
+	Box.Position = UDim2.new(1, -108, 0.5, -15)
+	Box.BackgroundColor3 = COLORS.InputBG
+	Box.Text = tostring(defaultValue) .. (suffix or "")
+	Box.TextColor3 = COLORS.Neon
+	Box.TextSize = 13
+	Box.Font = Enum.Font.GothamBold
+	Box.ClearTextOnFocus = true
+	Box.Parent = Row
+	Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 8)
+
+	Box.FocusLost:Connect(function()
+		local cleaned = Box.Text:gsub("%%", ""):gsub("%s+", "")
+		local num = tonumber(cleaned)
+		if not num then
+			Box.Text = tostring(defaultValue) .. (suffix or "")
+			return
+		end
+		num = math.clamp(num, minVal, maxVal)
+		onChanged(num)
+		Box.Text = tostring(num) .. (suffix or "")
+		Status.Text = string.format("● %s = %s%s", string.upper(labelText), tostring(num), suffix or "")
+		Status.TextColor3 = COLORS.Neon
 	end)
 end
 
-CreateButton("AUTO FLY", "Fly", 124, false)
-CreateButton("CAMERA LOCK", "Aim", 176, false)
-CreateButton("AUTO SURVIVAL", "Survival", 228, States.Survival)
-CreateButton("INTELLIGENT", "Intelligent", 280, States.Intelligent)
+-- COMBAT & FLY CONTROLS
+CreateSectionHeader("MAIN CONTROLS")
+CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
+	if not isOn then
+		States.Retreating = false
+		SidestepEndTime = 0
+		StallTimer = 0
+	end
+end)
+CreateButton("CAMERA LOCK", "Aim", false, false)
+CreateButton("AUTO SURVIVAL", "Survival", true, false, function(isOn)
+	if not isOn then States.Retreating = false end
+end)
+CreateButton("INTELLIGENT", "Intelligent", true, false, function(isOn)
+	if isOn then ChaseStartTime = os.clock() end
+end)
 
--- FLOATING BUTTON
-local OpenButton = Instance.new("TextButton")
-OpenButton.Size = UDim2.fromOffset(54, 54)
+-- AFK CONTROLS & SUB-FEATURES
+CreateSectionHeader("AFK SYSTEM (NO 20M KICK)")
+CreateButton("AFK MODE", "AFK", false, false, function(isOn)
+	SetAntiAFK(isOn)
+	if not isOn and States.NoRender then
+		States.NoRender = false
+		SetNoRender(false)
+		local nr = Buttons["NoRender"]
+		if nr then
+			nr.Indicator.Text = "OFF"
+			Tween(nr.Indicator, { BackgroundColor3 = COLORS.Red })
+			Tween(nr.Stroke, { Color = COLORS.Gray, Transparency = 0.65 })
+			nr.Label.TextColor3 = COLORS.Gray
+		end
+	end
+end)
+
+CreateButton("NO RENDER MAP", "NoRender", false, true, function(isOn)
+	SetNoRender(isOn)
+end)
+
+CreateButton("AFK REWARDS", "AFKRewards", false, true, function(isOn)
+	LastAFKRewardTime = os.clock()
+end)
+
+CreateButton("ESP PLAYER", "ESP", false, true, function(isOn)
+	if not isOn then
+		ClearAllESP()
+	end
+end)
+
+CreateButton("DMG COUNTER (3S)", "DmgCounter", true, true, function(isOn)
+	if not isOn then
+		Stats.DmgCombo = 0
+	end
+end)
+
+CreateButton("KILLED COUNTER (1=5C)", "KillCounter", true, true)
+
+-- AFK LIVE STATS BAR
+local StatsCard = Instance.new("Frame")
+StatsCard.Size = UDim2.new(1, -10, 0, 36)
+StatsCard.BackgroundColor3 = COLORS.Panel
+StatsCard.BorderSizePixel = 0
+StatsCard.LayoutOrder = NextOrder()
+StatsCard.Parent = Content
+Instance.new("UICorner", StatsCard).CornerRadius = UDim.new(0, 9)
+
+local StatsStroke = Instance.new("UIStroke")
+StatsStroke.Color = COLORS.Neon
+StatsStroke.Transparency = 0.45
+StatsStroke.Parent = StatsCard
+
+AFKStatsLabel = Instance.new("TextLabel")
+AFKStatsLabel.Size = UDim2.new(1, -14, 1, 0)
+AFKStatsLabel.Position = UDim2.fromOffset(7, 0)
+AFKStatsLabel.BackgroundTransparency = 1
+AFKStatsLabel.TextColor3 = COLORS.White
+AFKStatsLabel.TextSize = 11
+AFKStatsLabel.Font = Enum.Font.GothamBold
+AFKStatsLabel.Parent = StatsCard
+RefreshAFKStatsUI()
+
+-- NUMERIC SETTINGS
+CreateSectionHeader("TUNING")
+CreateNumberInput("FLY SPEED", Settings.FlySpeed, 20, 600, "", function(v)
+	Settings.FlySpeed = v
+end)
+CreateNumberInput("RETREAT HP", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
+	Settings.RetreatHpRatio = v / 100
+	Settings.ResumeHpRatio = math.clamp(Settings.RetreatHpRatio + 0.30, Settings.RetreatHpRatio + 0.05, 1.0)
+end)
+CreateNumberInput("RETREAT HEIGHT", Settings.RetreatHeight, 20, 1000, "", function(v)
+	Settings.RetreatHeight = v
+end)
+
+-- FLOATING BUTTON (ẢNH TRÒN BẬT/TẮT GUI)
+local OpenButton = Instance.new("ImageButton")
+OpenButton.Size = UDim2.fromOffset(64, 64)
 OpenButton.Position = UDim2.new(0.03, 0, 0.45, 0)
 OpenButton.BackgroundColor3 = COLORS.Panel
-OpenButton.Text = "HH"
-OpenButton.TextColor3 = COLORS.Neon
-OpenButton.TextSize = 18
-OpenButton.Font = Enum.Font.GothamBlack
+OpenButton.Image = OPEN_BUTTON_IMAGE
+OpenButton.ScaleType = Enum.ScaleType.Crop
+OpenButton.AutoButtonColor = false
 OpenButton.Parent = ScreenGui
 Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(1, 0)
-AddGradient(OpenButton, COLORS.PanelLight, COLORS.Background, 135)
 
 local OpenStroke = Instance.new("UIStroke")
 OpenStroke.Color = COLORS.Neon
@@ -406,8 +622,7 @@ OpenStroke.Thickness = 2
 OpenStroke.Parent = OpenButton
 
 -- OPEN / CLOSE
-local isOpen = false
-
+local isOpen = true
 local function SetPanel(visible)
 	if isOpen == visible then return end
 	isOpen = visible
@@ -420,7 +635,6 @@ local function SetPanel(visible)
 	else
 		local animation = Tween(Main, { Size = PANEL_CLOSED_SIZE }, 0.2)
 		Tween(OpenButton, { Rotation = 0 }, 0.2)
-
 		animation.Completed:Once(function()
 			if not isOpen then
 				Main.Visible = false
@@ -429,13 +643,8 @@ local function SetPanel(visible)
 	end
 end
 
-OpenButton.Activated:Connect(function()
-	SetPanel(not isOpen)
-end)
-
-Close.Activated:Connect(function()
-	SetPanel(false)
-end)
+OpenButton.Activated:Connect(function() SetPanel(not isOpen) end)
+Close.Activated:Connect(function() SetPanel(false) end)
 
 -- DRAG
 local function MakeDraggable(object, handle)
@@ -446,7 +655,6 @@ local function MakeDraggable(object, handle)
 	handle.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.Touch
 			or input.UserInputType == Enum.UserInputType.MouseButton1 then
-
 			dragging = true
 			dragStart = input.Position
 			startPosition = object.Position
@@ -459,7 +667,6 @@ local function MakeDraggable(object, handle)
 			or input.UserInputType == Enum.UserInputType.MouseMovement
 		) then
 			local delta = input.Position - dragStart
-
 			object.Position = UDim2.new(
 				startPosition.X.Scale,
 				startPosition.X.Offset + delta.X,
@@ -480,7 +687,9 @@ end
 MakeDraggable(Main, Header)
 MakeDraggable(OpenButton, OpenButton)
 
--- CHARACTER
+-- ==========================================
+-- CHARACTER & TARGET LOGIC (WITH HEIGHT FILTER + DMG/KILL TRACKING)
+-- ==========================================
 local function GetCharacter(player)
 	if not player or not player.Parent then return end
 	local char = player.Character
@@ -492,6 +701,30 @@ local function GetCharacter(player)
 	if hum and root and hum.Health > 0 then
 		return char, hum, root
 	end
+end
+
+local function GetBodyHeight(char)
+	if not char then return 5 end
+	local ok, size = pcall(function()
+		return char:GetExtentsSize()
+	end)
+	if ok and size and size.Y > 0.5 then
+		return size.Y
+	end
+	return 5
+end
+
+local function IsTargetTooHigh(targetRoot)
+	local myChar, _, myRoot = GetCharacter(Player)
+	if not myChar or not myRoot or not targetRoot then
+		return false
+	end
+
+	local bodyHeight = GetBodyHeight(myChar)
+	local maxAllowedDiff = bodyHeight * Settings.MaxHeightMultiplier
+	local heightDiff = targetRoot.Position.Y - myRoot.Position.Y
+
+	return heightDiff > maxAllowedDiff
 end
 
 local function CleanupBlacklist()
@@ -515,20 +748,31 @@ local function SetTarget(newTarget)
 
 	if not newTarget then return end
 
-	local _, hum = GetCharacter(newTarget)
+	local char, hum = GetCharacter(newTarget)
 	if hum then
 		TargetLastHealth = hum.Health
 		TargetHealthConn = hum.HealthChanged:Connect(function(newHp)
 			if newHp < TargetLastHealth - 0.01 then
-				-- Có gây sát thương / máu mục tiêu giảm -> reset bộ đếm 20s
-				ChaseStartTime = os.clock()
+				local dmg = TargetLastHealth - newHp
+				RegisterDamageDealt(dmg)
 			end
 			TargetLastHealth = newHp
+
+			if newHp <= 0 then
+				RegisterKill(newTarget)
+			end
 		end)
+
+		if char then
+			hum.Died:Connect(function()
+				if Target == newTarget then
+					RegisterKill(newTarget)
+				end
+			end)
+		end
 	end
 end
 
--- WEAKEST TARGET (ưu tiên ngoài blacklist)
 local function GetWeakestTarget(ignoreBlacklisted)
 	local weakest
 	local lowestHealth = math.huge
@@ -536,8 +780,8 @@ local function GetWeakestTarget(ignoreBlacklisted)
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= Player then
 			if not (ignoreBlacklisted and BlacklistedTargets[p]) then
-				local _, hum = GetCharacter(p)
-				if hum and hum.Health < lowestHealth then
+				local _, hum, root = GetCharacter(p)
+				if hum and root and not IsTargetTooHigh(root) and hum.Health < lowestHealth then
 					weakest = p
 					lowestHealth = hum.Health
 				end
@@ -548,30 +792,37 @@ local function GetWeakestTarget(ignoreBlacklisted)
 	return weakest
 end
 
-local function SwitchToNextTarget(reasonText)
-	if Target then
-		BlacklistedTargets[Target] = os.clock() + BLACKLIST_DURATION
-	end
+local function ResetIntelligentChase()
+	table.clear(BlacklistedTargets)
+	SetTarget(nil)
+	ChaseStartTime = os.clock()
+	Status.Text = "● INTELLIGENT RESET (NO DMG 20s)"
+	Status.TextColor3 = COLORS.Amber
 
-	local nextTarget = GetWeakestTarget(true)
-	if not nextTarget then
-		-- Nếu tất cả đều bị blacklist thì reset blacklist để tiếp tục truy sát
-		table.clear(BlacklistedTargets)
-		nextTarget = GetWeakestTarget(false)
-	end
-
-	SetTarget(nextTarget)
-
-	if nextTarget and States.Fly and not States.Retreating then
-		Status.Text = string.format("● %s -> %s", reasonText or "SWITCH", nextTarget.Name)
-		Status.TextColor3 = COLORS.Neon
+	local nextTarget = GetWeakestTarget(false)
+	if nextTarget then
+		SetTarget(nextTarget)
 	end
 end
 
 local function UpdateTarget()
 	CleanupBlacklist()
 
-	if not Target or not GetCharacter(Target) then
+	if Target then
+		local _, _, tRoot = GetCharacter(Target)
+		if not tRoot then
+			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
+			return
+		end
+
+		if IsTargetTooHigh(tRoot) then
+			Status.Text = "● TARGET TOO HIGH (>2x) - SWITCHING"
+			Status.TextColor3 = COLORS.Amber
+			BlacklistedTargets[Target] = os.clock() + 10
+			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
+			return
+		end
+	else
 		SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
 		return
 	end
@@ -580,10 +831,10 @@ local function UpdateTarget()
 		local _, hum = GetCharacter(Target)
 		if hum then
 			if hum.Health < TargetLastHealth - 0.01 then
-				ChaseStartTime = os.clock()
+				RegisterDamageDealt(TargetLastHealth - hum.Health)
 				TargetLastHealth = hum.Health
-			elseif (os.clock() - ChaseStartTime) >= CHASE_TIMEOUT then
-				SwitchToNextTarget("NO DMG 20S")
+			elseif (os.clock() - ChaseStartTime) >= Settings.ChaseTimeout then
+				ResetIntelligentChase()
 			end
 		end
 	end
@@ -594,7 +845,7 @@ local function MoveTowards(root, destination, dt, lookAtPos)
 	local distance = direction.Magnitude
 
 	if distance > 0.05 then
-		local step = math.min(FLY_SPEED * dt, distance)
+		local step = math.min(Settings.FlySpeed * dt, distance)
 		local newPosition = root.Position + direction.Unit * step
 
 		if lookAtPos then
@@ -605,49 +856,92 @@ local function MoveTowards(root, destination, dt, lookAtPos)
 	end
 end
 
--- FLY + AUTO SURVIVAL + INTELLIGENT
+Players.PlayerRemoving:Connect(RemoveESPForPlayer)
+
+-- ==========================================
+-- MAIN LOOP: FLY + ESP + AFK REWARDS + DMG COMBO TIMEOUT
+-- ==========================================
 RunService.Heartbeat:Connect(function(dt)
+	local now = os.clock()
+
+	-- Reset chuỗi sát thương nếu quá 3s không gây thêm dmg
+	if States.DmgCounter and Stats.DmgCombo > 0 and (now - Stats.LastDmgTime) >= Settings.DmgComboTimeout then
+		Stats.DmgCombo = 0
+		RefreshAFKStatsUI()
+	elseif States.DmgCounter and Stats.DmgCombo > 0 then
+		RefreshAFKStatsUI()
+	end
+
+	-- Cập nhật ESP Player
+	if States.ESP then
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= Player then
+				ApplyESPForPlayer(p)
+			end
+		end
+	end
+
+	-- Vòng lặp AFK Rewards
+	if States.AFK and States.AFKRewards and (now - LastAFKRewardTime) >= Settings.AFKRewardInterval then
+		LastAFKRewardTime = now
+		OnAFKRewardTick()
+	end
+
 	local character, humanoid, root = GetCharacter(Player)
-	if not character then return end
-
-	local maxHp = math.max(humanoid.MaxHealth, 1)
-	local hpRatio = math.clamp(humanoid.Health / maxHp, 0, 1)
-
-	HpText.Text = string.format("HP: %.0f%%", hpRatio * 100)
-	HpBar.Size = UDim2.new(hpRatio, 0, 1, 0)
-
-	if not States.Fly then
-		States.Retreating = false
-		HpBar.BackgroundColor3 = hpRatio < RETREAT_HP_RATIO and COLORS.Red or COLORS.Green
-		StatusStroke.Color = COLORS.Gray
+	if not character then
+		LastRootPos = nil
 		return
 	end
 
+	if not States.Fly then
+		States.Retreating = false
+		StallTimer = 0
+		SidestepEndTime = 0
+		LastRootPos = root.Position
+		return
+	end
+
+	-- Phát hiện bay chậm bất thường (chướng ngại vật)
+	if LastRootPos and dt > 0 then
+		local actualSpeed = (root.Position - LastRootPos).Magnitude / dt
+		if actualSpeed < Settings.StallSpeedThreshold then
+			StallTimer += dt
+			if StallTimer >= Settings.StallTriggerTime and now >= SidestepEndTime then
+				SidestepDir = -SidestepDir
+				SidestepEndTime = now + Settings.SidestepDuration
+				StallTimer = 0
+				Status.Text = string.format("● OBSTACLE -> SIDESTEP %s", SidestepDir > 0 and "RIGHT" or "LEFT")
+				Status.TextColor3 = COLORS.Amber
+			end
+		else
+			StallTimer = math.max(0, StallTimer - dt * 2)
+		end
+	end
+	LastRootPos = root.Position
+
+	-- Auto Survival
+	local maxHp = math.max(humanoid.MaxHealth, 1)
+	local hpRatio = humanoid.Health / maxHp
+
 	if States.Survival then
-		if not States.Retreating and hpRatio < RETREAT_HP_RATIO then
+		if not States.Retreating and hpRatio < Settings.RetreatHpRatio then
 			States.Retreating = true
-			Status.Text = "● SURVIVAL: RETREAT (<30%)"
+			Status.Text = string.format("● LOW HP (%.0f%%) - RETREATING", hpRatio * 100)
 			Status.TextColor3 = COLORS.Amber
-			StatusStroke.Color = COLORS.Amber
-		elseif States.Retreating and hpRatio >= RESUME_HP_RATIO then
+		elseif States.Retreating and hpRatio >= Settings.ResumeHpRatio then
 			States.Retreating = false
 			ChaseStartTime = os.clock()
 			Status.Text = "● AUTO FLY ENABLED"
 			Status.TextColor3 = COLORS.Green
-			StatusStroke.Color = COLORS.Neon
 		end
 	else
 		States.Retreating = false
-		StatusStroke.Color = COLORS.Neon
 	end
-
-	HpBar.BackgroundColor3 = States.Retreating and COLORS.Amber
-		or (hpRatio < RETREAT_HP_RATIO and COLORS.Red or COLORS.Green)
 
 	if States.Retreating then
 		local retreatDestination = Vector3.new(
 			root.Position.X,
-			root.Position.Y + RETREAT_HEIGHT,
+			root.Position.Y + Settings.RetreatHeight,
 			root.Position.Z
 		)
 		MoveTowards(root, retreatDestination, dt, nil)
@@ -662,8 +956,18 @@ RunService.Heartbeat:Connect(function(dt)
 
 	local destination =
 		targetRoot.Position
-		- targetRoot.CFrame.LookVector * DISTANCE
-		+ Vector3.new(0, HEIGHT, 0)
+		- targetRoot.CFrame.LookVector * Settings.Distance
+		+ Vector3.new(0, Settings.Height, 0)
+
+	if now < SidestepEndTime then
+		local forward = (destination - root.Position)
+		if forward.Magnitude > 0.01 then
+			local rightVec = forward.Unit:Cross(Vector3.new(0, 1, 0))
+			if rightVec.Magnitude > 0.01 then
+				destination += rightVec.Unit * (SidestepDir * Settings.SidestepDistance) + Vector3.new(0, 6, 0)
+			end
+		end
+	end
 
 	MoveTowards(root, destination, dt, targetRoot.Position)
 end)
@@ -684,12 +988,9 @@ RunService:BindToRenderStep(
 		local camera = workspace.CurrentCamera
 		camera.CFrame = CFrame.lookAt(
 			camera.CFrame.Position,
-			root.Position + Vector3.new(0, AIM_HEIGHT, 0)
+			root.Position + Vector3.new(0, Settings.AimHeight, 0)
 		)
 	end
 )
 
--- LOADING
-task.spawn(function()
-	for i = 0, 100 do
-	
+print("HHBD DANIEL SYSTEM V4.1 LOADED")
