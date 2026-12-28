@@ -15,8 +15,8 @@ local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 300,
-	Distance = 3,
+	FlySpeed = 160,
+	Distance = 2,
 	Height = 0,
 	AimHeight = 1,
 
@@ -25,6 +25,10 @@ local Settings = {
 	OrbitSpeed = 14,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
 	OrbitRadius = 7,        -- Bán kính vòng xoay (studs)
 	OrbitHeightBoost = 1.2, -- Độ nâng thêm khi xoay quanh mục tiêu
+
+	-- Intelligent hunt rules
+	MaxHuntDistance = 1000, -- Xa hơn 1000m -> không săn
+	TeleportOnHuntStart = true, -- Bắt đầu săn mục tiêu mới -> TP lập tức rồi bay dí
 
 	RetreatHpRatio = 0.30, -- Dưới 30% máu -> bay lên cao
 	ResumeHpRatio = 0.65,  -- Hồi lên >= 65% máu -> tiếp tục bay bám mục tiêu
@@ -73,6 +77,7 @@ local TargetLastHealth = math.huge
 local TargetHealthConn
 local BlacklistedTargets = {}
 local OrbitAngle = 0
+local PendingTeleportTarget
 
 -- DMG Counter & Kill/Coin Stats
 local Stats = {
@@ -849,6 +854,9 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 		States.Retreating = false
 		SidestepEndTime = 0
 		StallTimer = 0
+		PendingTeleportTarget = nil
+	elseif Target and States.Intelligent and Settings.TeleportOnHuntStart then
+		PendingTeleportTarget = Target
 	end
 end)
 CreateAttackModeSelector()
@@ -857,7 +865,14 @@ CreateButton("SURVIVAL", "Survival", true, false, function(isOn)
 	if not isOn then States.Retreating = false end
 end)
 CreateButton("SMART", "Intelligent", true, false, function(isOn)
-	if isOn then ChaseStartTime = os.clock() end
+	if isOn then
+		ChaseStartTime = os.clock()
+		if States.Fly and Target and Settings.TeleportOnHuntStart then
+			PendingTeleportTarget = Target
+		end
+	else
+		PendingTeleportTarget = nil
+	end
 end)
 
 -- AFK CONTROLS & SUB-FEATURES
@@ -1043,7 +1058,7 @@ MakeDraggable(StatsGuiFrame, StatsHeader)
 MakeDraggable(OpenButton, OpenButton)
 
 -- ==========================================
--- CHARACTER & TARGET LOGIC (WITH HEIGHT FILTER + DMG/KILL TRACKING)
+-- CHARACTER & TARGET LOGIC (WITH HEIGHT + 1000M RANGE FILTER + DMG/KILL TRACKING)
 -- ==========================================
 local function GetCharacter(player)
 	if not player or not player.Parent then return end
@@ -1082,6 +1097,28 @@ local function IsTargetTooHigh(targetRoot)
 	return heightDiff > maxAllowedDiff
 end
 
+local function IsTargetOutOfRange(targetRoot)
+	if not States.Intelligent then return false end
+	local _, _, myRoot = GetCharacter(Player)
+	if not myRoot or not targetRoot then return false end
+	return (targetRoot.Position - myRoot.Position).Magnitude > Settings.MaxHuntDistance
+end
+
+local function ComputeAttackDestination(targetRoot)
+	if Settings.AttackMode == "Orbit" then
+		local offset = Vector3.new(
+			math.cos(OrbitAngle) * Settings.OrbitRadius,
+			Settings.Height + Settings.OrbitHeightBoost,
+			math.sin(OrbitAngle) * Settings.OrbitRadius
+		)
+		return targetRoot.Position + offset
+	end
+
+	return targetRoot.Position
+		- targetRoot.CFrame.LookVector * Settings.Distance
+		+ Vector3.new(0, Settings.Height, 0)
+end
+
 local function CleanupBlacklist()
 	local now = os.clock()
 	for p, expireAt in pairs(BlacklistedTargets) do
@@ -1097,11 +1134,19 @@ local function SetTarget(newTarget)
 		TargetHealthConn = nil
 	end
 
+	local prevTarget = Target
 	Target = newTarget
 	ChaseStartTime = os.clock()
 	TargetLastHealth = math.huge
 
-	if not newTarget then return end
+	if not newTarget then
+		PendingTeleportTarget = nil
+		return
+	end
+
+	if newTarget ~= prevTarget and States.Intelligent and Settings.TeleportOnHuntStart then
+		PendingTeleportTarget = newTarget
+	end
 
 	local char, hum = GetCharacter(newTarget)
 	if hum then
@@ -1136,7 +1181,10 @@ local function GetWeakestTarget(ignoreBlacklisted)
 		if p ~= Player then
 			if not (ignoreBlacklisted and BlacklistedTargets[p]) then
 				local _, hum, root = GetCharacter(p)
-				if hum and root and not IsTargetTooHigh(root) and hum.Health < lowestHealth then
+				if hum and root
+					and not IsTargetTooHigh(root)
+					and not IsTargetOutOfRange(root)
+					and hum.Health < lowestHealth then
 					weakest = p
 					lowestHealth = hum.Health
 				end
@@ -1172,6 +1220,14 @@ local function UpdateTarget()
 
 		if IsTargetTooHigh(tRoot) then
 			Status.Text = "● HIGH >2X"
+			Status.TextColor3 = COLORS.Amber
+			BlacklistedTargets[Target] = os.clock() + 10
+			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
+			return
+		end
+
+		if IsTargetOutOfRange(tRoot) then
+			Status.Text = "● >1000M SKIP"
 			Status.TextColor3 = COLORS.Amber
 			BlacklistedTargets[Target] = os.clock() + 10
 			SetTarget(GetWeakestTarget(true) or GetWeakestTarget(false))
@@ -1268,6 +1324,7 @@ RunService.Heartbeat:Connect(function(dt)
 		States.Retreating = false
 		StallTimer = 0
 		SidestepEndTime = 0
+		PendingTeleportTarget = nil
 		LastRootPos = root.Position
 		return
 	end
@@ -1325,21 +1382,23 @@ RunService.Heartbeat:Connect(function(dt)
 	local _, _, targetRoot = GetCharacter(Target)
 	if not targetRoot then return end
 
-	local destination
+	-- TP lập tức đến kẻ địch khi bắt đầu săn (nếu bật Intelligent)
+	if States.Intelligent and Settings.TeleportOnHuntStart and PendingTeleportTarget == Target then
+		PendingTeleportTarget = nil
+		local tpDest = ComputeAttackDestination(targetRoot)
+		root.CFrame = CFrame.lookAt(tpDest, targetRoot.Position)
+		LastRootPos = root.Position
+		StallTimer = 0
+		SidestepEndTime = 0
+		Status.Text = "● TP HUNT START"
+		Status.TextColor3 = COLORS.Neon
+		return
+	end
+
 	if Settings.AttackMode == "Orbit" then
 		OrbitAngle += Settings.OrbitSpeed * dt
-		local offset = Vector3.new(
-			math.cos(OrbitAngle) * Settings.OrbitRadius,
-			Settings.Height + Settings.OrbitHeightBoost,
-			math.sin(OrbitAngle) * Settings.OrbitRadius
-		)
-		destination = targetRoot.Position + offset
-	else
-		destination =
-			targetRoot.Position
-			- targetRoot.CFrame.LookVector * Settings.Distance
-			+ Vector3.new(0, Settings.Height, 0)
 	end
+	local destination = ComputeAttackDestination(targetRoot)
 
 	if now < SidestepEndTime then
 		local forward = (destination - root.Position)
