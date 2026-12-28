@@ -15,20 +15,20 @@ local SOFT_SHADOW_IMAGE = "rbxassetid://1316045217"
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 160,
-	Distance = 2,
+	FlySpeed = 200,
+	Distance = 4,
 	Height = 0,
 	AimHeight = 1,
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 14,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
-	OrbitRadius = 7,        -- Bán kính vòng xoay (studs)
+	OrbitSpeed = 12,        -- Tốc độ xoay vòng tròn quanh kẻ địch (rad/s)
+	OrbitRadius = 6,        -- Bán kính vòng xoay (studs)
 	OrbitHeightBoost = 1.2, -- Độ nâng thêm khi xoay quanh mục tiêu
 
 	-- Intelligent hunt rules
 	MaxHuntDistance = 1000,   -- Xa hơn 1000m -> không săn
-	SkyAscendHeight = 450,      -- Độ cao bay lên tối đa khi bắt đầu săn
+	SkyAscendHeight = 850,      -- Độ cao bay lên tối đa khi bắt đầu săn
 	SkyAscendReachThreshold = 18,
 	DiveSpeedMultiplier = 2.2,  -- Hệ số tốc độ khi lao xuống mục tiêu
 
