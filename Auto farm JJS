@@ -12,12 +12,12 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 115,
-	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
-	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
+	FlySpeed = 150,
+	ApproachSpeed = 150,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	EngageDistance = 28,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
-	Height = 0.5,
-	AimHeight = 2,
+	Height = 1,
+	AimHeight = 1,
 
 	-- Pathfinding ổn định: hạn chế tính lại đường khi target di chuyển
 	PathRepathInterval = 0.65,
@@ -60,8 +60,8 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 9.5,
-	OrbitRadius = 7.5,
+	OrbitSpeed = 10,
+	OrbitRadius = 5,
 	OrbitHeightBoost = 3.5,
 
 	-- Intelligent hunt rules (full map 1000m)
