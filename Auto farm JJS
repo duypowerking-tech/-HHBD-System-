@@ -12,12 +12,12 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 150,
-	ApproachSpeed = 150,      -- Bay chậm khi tự tìm đường tới kẻ địch
-	EngageDistance = 28,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
+	FlySpeed = 115,
+	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
-	Height = 1,
-	AimHeight = 1,
+	Height = 0.5,
+	AimHeight = 2,
 
 	-- Pathfinding ổn định: hạn chế tính lại đường khi target di chuyển
 	PathRepathInterval = 0.65,
@@ -60,8 +60,8 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 10,
-	OrbitRadius = 5,
+	OrbitSpeed = 9.5,
+	OrbitRadius = 7.5,
 	OrbitHeightBoost = 3.5,
 
 	-- Intelligent hunt rules (full map 1000m)
@@ -2528,12 +2528,59 @@ RunService:BindToRenderStep(
 
 
 -- ==========================================
--- HHBD KEY GATE | V5.3
+-- HHBD KEY GATE | V5.4
 -- Lưu ý: kiểm tra ở LocalScript chỉ là khóa giao diện,
 -- không thể bảo vệ Key khỏi người có quyền đọc mã nguồn.
 -- ==========================================
 local KEY_URL = "https://loot-link.com/s?TmV70kLr"
 local VALID_KEY = "HHBD-NEW-YEAR-NU"
+
+-- Thời hạn ghi nhớ key trên thiết bị (mặc định 7 ngày).
+-- Có thể đổi thành 30, 60... ngày tùy ý.
+local KEY_REMEMBER_DAYS = 7
+local KEY_SAVE_FILE = "HHBD_DANIEL_KEY.dat"
+local KEY_REMEMBER_SECONDS = KEY_REMEMBER_DAYS * 24 * 60 * 60
+
+-- Lưu/đọc bằng API file của executor nếu có.
+-- LocalScript Roblox thông thường không có readfile/writefile.
+local function LoadRememberedKey()
+    if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then
+        return false
+    end
+
+    local ok, savedData = pcall(function()
+        if not isfile(KEY_SAVE_FILE) then
+            return nil
+        end
+        return readfile(KEY_SAVE_FILE)
+    end)
+    if not ok or type(savedData) ~= "string" then
+        return false
+    end
+
+    local savedKey, expiryText = savedData:match("^(.-)|(%d+)$")
+    local expiry = tonumber(expiryText)
+    if savedKey == VALID_KEY and expiry and os.time() < expiry then
+        return true
+    end
+
+    if typeof(delfile) == "function" then
+        pcall(delfile, KEY_SAVE_FILE)
+    end
+    return false
+end
+
+local function SaveRememberedKey()
+    if typeof(writefile) ~= "function" then
+        return false
+    end
+
+    local expiry = os.time() + KEY_REMEMBER_SECONDS
+    local ok = pcall(writefile, KEY_SAVE_FILE, VALID_KEY .. "|" .. tostring(expiry))
+    return ok
+end
+
+local HasRememberedKey = LoadRememberedKey()
 
 local KeyFrame = Instance.new("Frame")
 KeyFrame.Name = "HHBD_KeySystem"
@@ -2655,12 +2702,20 @@ CheckKeyButton.Activated:Connect(function()
         KeyStatus.TextColor3 = COLORS.Green
         CheckKeyButton.Active = false
         GetKeyButton.Active = false
+
+        local saved = SaveRememberedKey()
+        if saved then
+            KeyStatus.Text = "● VERIFIED / SAVED FOR " .. tostring(KEY_REMEMBER_DAYS) .. " DAYS"
+        else
+            KeyStatus.Text = "● VERIFIED / SESSION ONLY"
+        end
+
         task.wait(0.35)
         KeyFrame:Destroy()
         Main.Visible = true
         OpenButton.Visible = true
         isOpen = true
-        Status.Text = "● KEY VERIFIED / READY"
+        Status.Text = saved and "● KEY VERIFIED / SAVED" or "● KEY VERIFIED / SESSION ONLY"
         Status.TextColor3 = COLORS.Green
     else
         KeyStatus.Text = "● INVALID KEY! TRY AGAIN"
@@ -2672,6 +2727,16 @@ CheckKeyButton.Activated:Connect(function()
     end
 end)
 
-MakeDraggable(KeyFrame, KeyTitle)
+if HasRememberedKey then
+    -- Key còn hạn: bỏ qua màn hình nhập key ở những lần chạy sau.
+    KeyFrame:Destroy()
+    Main.Visible = true
+    OpenButton.Visible = true
+    isOpen = true
+    Status.Text = "● KEY RESTORED / READY"
+    Status.TextColor3 = COLORS.Green
+else
+    MakeDraggable(KeyFrame, KeyTitle)
+end
 
-print("HHBD DANIEL SYSTEM V5.3 LOADED")
+print("HHBD DANIEL SYSTEM V5.4 LOADED")
