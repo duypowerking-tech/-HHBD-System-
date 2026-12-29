@@ -20,13 +20,13 @@ local Settings = {
 	AimHeight = 2,
 
 	-- Pathfinding mượt (Smoothing + Lookahead + Deadband)
-	PathRepathInterval = 0.55,
-	PathGoalDeadband = 14,
-	WaypointReachRadius = 11,
-	PathAccelSmoothness = 10,
+	PathRepathInterval = 0.35,
+	PathGoalDeadband = 7,
+	WaypointReachRadius = 6,
+	PathAccelSmoothness = 8,
 	PathAgentRadius = 2.5,
 	PathAgentHeight = 5,
-	PathWaypointSpacing = 14,
+	PathWaypointSpacing = 8,
 
 	-- Ngưỡng tốc độ < 40% & thoát nhà / quẹo tự động / quét 1000m x 1000m
 	SpeedRatioThreshold = 0.40,
@@ -1373,6 +1373,13 @@ local function IsTargetTooHigh(targetRoot)
 	return (targetRoot.Position.Y - myRoot.Position.Y) > (GetBodyHeight(myChar) * Settings.MaxHeightMultiplier)
 end
 
+-- Không đuổi mục tiêu nằm thấp hơn vị trí hiện tại của người chơi.
+local function IsTargetBelow(targetRoot)
+	local _, _, myRoot = GetCharacter(Player)
+	if not myRoot or not targetRoot then return false end
+	return targetRoot.Position.Y < (myRoot.Position.Y - 2)
+end
+
 local function IsTargetOutOfRange(targetRoot)
 	if not States.Intelligent then return false end
 	local _, _, myRoot = GetCharacter(Player)
@@ -1636,8 +1643,10 @@ local function ComputeDetourPath(startPos, goalPos, targetChar, isEscape)
 			Waypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
 			WaypointIndex = 1
 		else
-			Waypoints = { { Position = goalPos, Action = Enum.PathWaypointAction.Walk } }
+			-- Không có đường hợp lệ: giữ nguyên vị trí và thử tính lại ở vòng sau.
+			Waypoints = {}
 			WaypointIndex = 1
+			LastPathGoalPos = nil
 		end
 		PathComputing = false
 	end)
@@ -1695,6 +1704,7 @@ local function GetManualTarget()
 	if not p or p == Player then return nil end
 	local _, hum, root = GetCharacter(p)
 	if not hum or not root then return nil end
+	if IsTargetBelow(root) then return nil end
 	return p
 end
 
@@ -1703,7 +1713,10 @@ local function GetRandomTarget()
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= Player then
 			local _, hum, root = GetCharacter(p)
-			if hum and root and not IsTargetTooHigh(root) and not IsTargetOutOfRange(root) then
+			if hum and root
+				and not IsTargetTooHigh(root)
+				and not IsTargetBelow(root)
+				and not IsTargetOutOfRange(root) then
 				table.insert(candidates, p)
 			end
 		end
@@ -1736,6 +1749,10 @@ local function UpdateTarget()
 			SetTarget(nil)
 		elseif IsTargetTooHigh(tRoot) then
 			Status.Text = "● HIGH >2X"
+			Status.TextColor3 = COLORS.Amber
+			SetTarget(nil)
+		elseif IsTargetBelow(tRoot) then
+			Status.Text = "● TARGET BELOW - SKIP"
 			Status.TextColor3 = COLORS.Amber
 			SetTarget(nil)
 		elseif IsTargetOutOfRange(tRoot) then
@@ -1976,8 +1993,19 @@ RunService.Heartbeat:Connect(function(dt)
 			ComputeDetourPath(root.Position, targetRoot.Position, targetChar, false)
 		end
 
+		if #Waypoints == 0 then
+			Status.Text = PathComputing and "● CALCULATING PATH" or "● PATH NOT FOUND - RETRY"
+			Status.TextColor3 = COLORS.Amber
+			LastRootPos = root.Position
+			return
+		end
+
 		local wp = Waypoints[WaypointIndex]
-		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0)) or (targetRoot.Position + Vector3.new(0, Settings.Height, 0))
+		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0))
+		if not navGoal then
+			LastRootPos = root.Position
+			return
+		end
 		if wp and wp.Action == Enum.PathWaypointAction.Jump then
 			navGoal += Vector3.new(0, 4.5, 0)
 		end
