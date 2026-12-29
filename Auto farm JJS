@@ -13,7 +13,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
-	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	ApproachSpeed = 250,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
 	Height = 0.5,
