@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V5.1 (RESET ALL SETTINGS) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V5.2 (AUTO FULLY RANK) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,9 +13,9 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
-	ApproachSpeed = 150,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
-	Distance = 4,
+	Distance = 3.5,
 	Height = 0.5,
 	AimHeight = 2,
 
@@ -60,9 +60,9 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 9,
-	OrbitRadius = 4,
-	OrbitHeightBoost = 1.5,
+	OrbitSpeed = 9.5,
+	OrbitRadius = 7.5,
+	OrbitHeightBoost = 3.5,
 
 	-- Intelligent hunt rules (full map 1000m)
 	MaxHuntDistance = 1000,
@@ -359,7 +359,7 @@ local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY V5.1"
+HeaderTitle.Text = "HHBD / FLY V5.2"
 HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
@@ -1206,6 +1206,60 @@ end
 -- COMBAT & FLY CONTROLS
 CreateSectionHeader("MAIN")
 CreateAutoFullyButton()
+CreateButton("AUTO FULLY (RANK)", "AutoFullyRank", false, false, function(isOn)
+	if isOn then
+		-- Preset Rank: bật các tính năng chính, tắt Pathfinder và chuyển sang Behind.
+		States.Fly = true
+		States.Aim = true
+		States.Survival = true
+		States.Intelligent = true
+		States.Pathfinder = false
+		States.AFK = true
+		States.AFKRewards = true
+		States.ESP = true
+		States.DmgCounter = true
+		States.KillCounter = true
+
+		Settings.AttackMode = "Behind"
+		Settings.Distance = 4
+		Settings.FlySpeed = 300
+
+		SetAntiAFK(true)
+		LastAFKRewardTime = os.clock()
+		SetStatsGuiVisible(true)
+		PathRequestId += 1
+		PathComputing = false
+		table.clear(Waypoints)
+		WaypointIndex = 1
+		LastPathComputeTime = 0
+		LastPathGoalPos = nil
+		ResetEvadeState()
+		ResetEscapeState()
+		SmoothedAimCFrame = nil
+		lastAimClock = nil
+	else
+		-- Tắt Rank: dừng bay/aim và các tiện ích được preset bật.
+		States.Fly = false
+		States.Aim = false
+		States.AFK = false
+		States.AFKRewards = false
+		States.ESP = false
+		States.Retreating = false
+		SetAntiAFK(false)
+		SetStatsGuiVisible(false)
+		ClearAllESP()
+		CurrentMoveSpeed = 0
+		SmoothedAimCFrame = nil
+		lastAimClock = nil
+	end
+
+	for key in pairs(Buttons) do
+		SyncButtonVisual(key, States[key] == true)
+	end
+	Status.Text = isOn and "● AUTO FULLY RANK ON" or "● AUTO FULLY RANK OFF"
+	Status.TextColor3 = isOn and COLORS.Neon or COLORS.Gray
+	RefreshAFKStatsUI()
+end)
 CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 	if not isOn then
 		States.Retreating = false
@@ -2470,4 +2524,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V5.1 LOADED")
+print("HHBD DANIEL SYSTEM V5.2 LOADED")
