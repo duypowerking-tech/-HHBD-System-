@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V4.7 (TARGET LOCK + STABLE PATHFINDER) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V4.8 (NON-BLOCKING PATH UPDATE) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,10 +13,10 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
-	ApproachSpeed = 100,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
-	Height = 1,
+	Height = 0.5,
 	AimHeight = 2,
 
 	-- Pathfinding ổn định: hạn chế tính lại đường khi target di chuyển
@@ -1656,13 +1656,16 @@ local function ComputeDetourPath(startPos, goalPos, targetChar, isEscape)
 		-- Bỏ kết quả cũ nếu target đã đổi trong lúc Pathfinding đang chạy.
 		if requestId == PathRequestId and Target == targetAtRequest then
 			if ok and path and path.Status == Enum.PathStatus.Success then
-				Waypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
-				WaypointIndex = 1
+				local newWaypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
+				if #newWaypoints > 0 then
+					-- Chỉ thay đường hiện tại khi đường mới đã tính xong thành công.
+					Waypoints = newWaypoints
+					WaypointIndex = 1
+				end
 			else
-				-- Không có đường hợp lệ: giữ nguyên vị trí và thử tính lại ở vòng sau.
-				Waypoints = {}
-				WaypointIndex = 1
-				LastPathGoalPos = nil
+				-- Giữ đường cũ nếu lần tính mới thất bại; tránh đứng chờ và retry dồn dập.
+				-- Nếu chưa từng có đường, vòng lặp di chuyển sẽ dùng hướng tiếp cận tạm.
+				LastPathGoalPos = goalPos
 			end
 		end
 		if requestId == PathRequestId then
@@ -2052,8 +2055,15 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 
 		if #Waypoints == 0 then
-			Status.Text = PathComputing and "● CALCULATING PATH" or "● PATH NOT FOUND - RETRY"
-			Status.TextColor3 = COLORS.Amber
+			if PathComputing then
+				-- Lần đầu chưa có waypoint: vẫn tiếp cận tạm trong lúc chờ path.
+				MoveTowards(root, predictedGoal + Vector3.new(0, Settings.Height, 0),
+					dt, targetRoot.Position, Settings.ApproachSpeed * 0.55, true)
+				Status.Text = "● PATH LOADING / APPROACH"
+			else
+				Status.Text = "● PATH NOT FOUND - RETRY"
+				Status.TextColor3 = COLORS.Amber
+			end
 			LastRootPos = root.Position
 			return
 		end
@@ -2255,4 +2265,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V4.6 LOADED")
+print("HHBD DANIEL SYSTEM V4.8 LOADED")
