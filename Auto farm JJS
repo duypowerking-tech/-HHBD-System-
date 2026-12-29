@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V5.0 (SLIDER + NUMBER TUNING) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V5.1 (RESET ALL SETTINGS) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,9 +13,9 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
-	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	ApproachSpeed = 150,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
-	Distance = 3.5,
+	Distance = 4,
 	Height = 0.5,
 	AimHeight = 2,
 
@@ -60,9 +60,9 @@ local Settings = {
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
-	OrbitSpeed = 9.5,
-	OrbitRadius = 7.5,
-	OrbitHeightBoost = 3.5,
+	OrbitSpeed = 9,
+	OrbitRadius = 4,
+	OrbitHeightBoost = 1.5,
 
 	-- Intelligent hunt rules (full map 1000m)
 	MaxHuntDistance = 1000,
@@ -85,6 +85,8 @@ local Settings = {
 	DmgComboTimeout = 3,
 	CoinsPerKill = 5
 }
+
+local DefaultSettings = table.clone(Settings)
 
 -- STATES
 local States = {
@@ -357,7 +359,7 @@ local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY V5.0"
+HeaderTitle.Text = "HHBD / FLY V5.1"
 HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
@@ -1050,6 +1052,8 @@ local function CreateAttackModeSelector()
 	return Button
 end
 
+local NumericControlResetters = {}
+
 local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix, onChanged, step)
 	step = step or 1
 	local currentValue = defaultValue
@@ -1194,6 +1198,9 @@ local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix
 	end)
 
 	UpdateVisual(currentValue)
+	table.insert(NumericControlResetters, function()
+		SetValue(defaultValue, false)
+	end)
 end
 
 -- COMBAT & FLY CONTROLS
@@ -1367,6 +1374,52 @@ CreateNumberInput("HP RET", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%
 	Settings.ResumeHpRatio = math.clamp(Settings.RetreatHpRatio + 0.30, Settings.RetreatHpRatio + 0.05, 1.0)
 end, 1)
 CreateNumberInput("H RET", Settings.RetreatHeight, 20, 1000, "", function(v) Settings.RetreatHeight = v end, 1)
+
+local ResetButton = Instance.new("TextButton")
+ResetButton.Name = "ResetAllSettings"
+ResetButton.Size = UDim2.new(1, -4, 0, 30)
+ResetButton.BackgroundColor3 = COLORS.Panel
+ResetButton.Text = "↺  RESET ALL SETTINGS"
+ResetButton.TextColor3 = COLORS.White
+ResetButton.TextSize = 10
+ResetButton.Font = Enum.Font.GothamBold
+ResetButton.AutoButtonColor = false
+ResetButton.LayoutOrder = NextOrder()
+ResetButton.Parent = Content
+Instance.new("UICorner", ResetButton).CornerRadius = UDim.new(0, 7)
+local ResetStroke = Instance.new("UIStroke")
+ResetStroke.Color = COLORS.Neon
+ResetStroke.Thickness = 1
+ResetStroke.Transparency = 0.25
+ResetStroke.Parent = ResetButton
+
+ResetButton.MouseButton1Click:Connect(function()
+	-- Khôi phục toàn bộ thông số về giá trị mặc định của script.
+	for key, value in pairs(DefaultSettings) do
+		Settings[key] = value
+	end
+	for _, resetControl in ipairs(NumericControlResetters) do
+		resetControl()
+	end
+
+	-- Cập nhật các trạng thái phụ thuộc thông số.
+	Settings.ResumeHpRatio = math.clamp(
+		Settings.RetreatHpRatio + 0.30,
+		Settings.RetreatHpRatio + 0.05,
+		1.0
+	)
+	LastPathComputeTime = 0
+	LastPathGoalPos = nil
+	PathRequestId += 1
+	PathComputing = false
+	table.clear(Waypoints)
+	WaypointIndex = 1
+	ResetEscapeState()
+	ResetEvadeState()
+
+	Status.Text = "● ALL SETTINGS RESET"
+	Status.TextColor3 = COLORS.Green
+end)
 
 -- FLOATING BUTTON
 local OpenButton = Instance.new("ImageButton")
@@ -2417,4 +2470,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V5.0 LOADED")
+print("HHBD DANIEL SYSTEM V5.1 LOADED")
