@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V4.9 (PATHFINDER TOGGLE) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V5.0 (SLIDER + NUMBER TUNING) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -12,10 +12,10 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 600,
-	ApproachSpeed = 250,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	FlySpeed = 115,
+	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
-	Distance = 4,
+	Distance = 3.5,
 	Height = 0.5,
 	AimHeight = 2,
 
@@ -357,7 +357,7 @@ local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY V4.9"
+HeaderTitle.Text = "HHBD / FLY V5.0"
 HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
@@ -1050,9 +1050,12 @@ local function CreateAttackModeSelector()
 	return Button
 end
 
-local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix, onChanged)
+local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix, onChanged, step)
+	step = step or 1
+	local currentValue = defaultValue
+
 	local Row = Instance.new("Frame")
-	Row.Size = UDim2.new(1, -4, 0, 26)
+	Row.Size = UDim2.new(1, -4, 0, 43)
 	Row.BackgroundColor3 = COLORS.Panel
 	Row.BorderSizePixel = 0
 	Row.LayoutOrder = NextOrder()
@@ -1060,8 +1063,8 @@ local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix
 	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 6)
 
 	local Label = Instance.new("TextLabel")
-	Label.Size = UDim2.new(0.56, 0, 1, 0)
-	Label.Position = UDim2.fromOffset(7, 0)
+	Label.Size = UDim2.new(1, -78, 0, 18)
+	Label.Position = UDim2.fromOffset(7, 1)
 	Label.BackgroundTransparency = 1
 	Label.Text = labelText
 	Label.TextColor3 = COLORS.White
@@ -1071,10 +1074,10 @@ local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix
 	Label.Parent = Row
 
 	local Box = Instance.new("TextBox")
-	Box.Size = UDim2.new(0, 52, 0, 18)
-	Box.Position = UDim2.new(1, -56, 0.5, -9)
+	Box.Size = UDim2.new(0, 58, 0, 18)
+	Box.Position = UDim2.new(1, -64, 0, 1)
 	Box.BackgroundColor3 = COLORS.InputBG
-	Box.Text = tostring(defaultValue) .. (suffix or "")
+	Box.Text = tostring(currentValue) .. (suffix or "")
 	Box.TextColor3 = COLORS.Neon
 	Box.TextSize = 8
 	Box.Font = Enum.Font.GothamBold
@@ -1082,19 +1085,115 @@ local function CreateNumberInput(labelText, defaultValue, minVal, maxVal, suffix
 	Box.Parent = Row
 	Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 5)
 
+	local Track = Instance.new("Frame")
+	Track.Size = UDim2.new(1, -18, 0, 5)
+	Track.Position = UDim2.fromOffset(9, 29)
+	Track.BackgroundColor3 = COLORS.InputBG
+	Track.BorderSizePixel = 0
+	Track.Parent = Row
+	Instance.new("UICorner", Track).CornerRadius = UDim.new(1, 0)
+
+	local Fill = Instance.new("Frame")
+	Fill.Size = UDim2.new(0, 0, 1, 0)
+	Fill.BackgroundColor3 = COLORS.Neon
+	Fill.BorderSizePixel = 0
+	Fill.Parent = Track
+	Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+
+	local Knob = Instance.new("Frame")
+	Knob.Size = UDim2.fromOffset(11, 11)
+	Knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	Knob.Position = UDim2.new(0, 0, 0.5, 0)
+	Knob.BackgroundColor3 = COLORS.White
+	Knob.BorderSizePixel = 0
+	Knob.Parent = Track
+	Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+	local KnobStroke = Instance.new("UIStroke")
+	KnobStroke.Color = COLORS.Neon
+	KnobStroke.Thickness = 1.2
+	KnobStroke.Parent = Knob
+
+	local Hitbox = Instance.new("TextButton")
+	Hitbox.Size = UDim2.new(1, 0, 0, 20)
+	Hitbox.Position = UDim2.new(0, 0, 0.5, -10)
+	Hitbox.BackgroundTransparency = 1
+	Hitbox.Text = ""
+	Hitbox.AutoButtonColor = false
+	Hitbox.ZIndex = Knob.ZIndex + 1
+	Hitbox.Parent = Track
+
+	local function FormatValue(value)
+		if step < 1 then
+			local decimals = math.clamp(string.len(tostring(step):match("%.(%d+)") or ""), 0, 3)
+			return string.format("%." .. decimals .. "f", value)
+		end
+		return tostring(math.floor(value + 0.5))
+	end
+
+	local function UpdateVisual(value)
+		local alpha = (value - minVal) / math.max(maxVal - minVal, 0.0001)
+		alpha = math.clamp(alpha, 0, 1)
+		Fill.Size = UDim2.new(alpha, 0, 1, 0)
+		Knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+		Box.Text = FormatValue(value) .. (suffix or "")
+	end
+
+	local function SetValue(value, updateStatus)
+		value = math.clamp(value, minVal, maxVal)
+		value = minVal + math.floor(((value - minVal) / step) + 0.5) * step
+		value = math.clamp(value, minVal, maxVal)
+		currentValue = value
+		onChanged(value)
+		UpdateVisual(value)
+		if updateStatus then
+			Status.Text = string.format("● %s=%s", labelText, FormatValue(value))
+			Status.TextColor3 = COLORS.Neon
+		end
+	end
+
+	local function SetFromScreenX(screenX)
+		local width = math.max(Track.AbsoluteSize.X, 1)
+		local alpha = math.clamp((screenX - Track.AbsolutePosition.X) / width, 0, 1)
+		SetValue(minVal + (maxVal - minVal) * alpha, true)
+	end
+
+	local dragging = false
+	Hitbox.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			SetFromScreenX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			SetFromScreenX(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
 	Box.FocusLost:Connect(function()
-		local cleaned = Box.Text:gsub("%%", ""):gsub("%s+", "")
+		local cleaned = Box.Text:gsub("%s+", ""):gsub(",", ".")
+		if suffix and suffix ~= "" and cleaned:sub(-#suffix) == suffix then
+			cleaned = cleaned:sub(1, -#suffix - 1)
+		end
 		local num = tonumber(cleaned)
 		if not num then
-			Box.Text = tostring(defaultValue) .. (suffix or "")
+			UpdateVisual(currentValue)
 			return
 		end
-		num = math.clamp(num, minVal, maxVal)
-		onChanged(num)
-		Box.Text = tostring(num) .. (suffix or "")
-		Status.Text = string.format("● %s=%s", labelText, tostring(num))
-		Status.TextColor3 = COLORS.Neon
+		SetValue(num, true)
 	end)
+
+	UpdateVisual(currentValue)
 end
 
 -- COMBAT & FLY CONTROLS
@@ -1249,17 +1348,25 @@ AFKStatsLabel.Font = Enum.Font.GothamBold
 AFKStatsLabel.Parent = StatsCard
 RefreshAFKStatsUI()
 
--- NUMERIC SETTINGS
-CreateSectionHeader("TUNE")
-CreateNumberInput("SPEED", Settings.FlySpeed, 20, 600, "", function(v) Settings.FlySpeed = v end)
-CreateNumberInput("PATH SPD", Settings.ApproachSpeed, 15, 250, "", function(v) Settings.ApproachSpeed = v end)
-CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v) Settings.OrbitSpeed = v end)
-CreateNumberInput("ORB RAD", Settings.OrbitRadius, 2, 35, "", function(v) Settings.OrbitRadius = v end)
+-- NUMERIC SETTINGS: kéo thanh trượt HOẶC nhập số trực tiếp
+CreateSectionHeader("TUNE / CUSTOMIZE")
+CreateNumberInput("DISTANCE", Settings.Distance, 0.5, 4.5, "", function(v) Settings.Distance = v end, 0.1)
+CreateNumberInput("AIM HEIGHT", Settings.AimHeight, -5, 10, "", function(v) Settings.AimHeight = v end, 0.1)
+CreateNumberInput("FLY HEIGHT", Settings.Height, -10, 20, "", function(v) Settings.Height = v end, 0.1)
+CreateNumberInput("ENGAGE DIST", Settings.EngageDistance, 3, 60, "", function(v) Settings.EngageDistance = v end, 0.5)
+CreateNumberInput("AIM LEAD", Settings.AimLeadTime, 0, 1, "s", function(v) Settings.AimLeadTime = v end, 0.01)
+CreateNumberInput("AIM SMOOTH", Settings.AimSmoothness, 1, 40, "", function(v) Settings.AimSmoothness = v end, 0.5)
+CreateNumberInput("AIM TURN", Settings.AimMaxTurnDegPerSec, 30, 1080, "", function(v) Settings.AimMaxTurnDegPerSec = v end, 5)
+CreateNumberInput("AIM OFFSET", Settings.AimShoulderOffset, -3, 3, "", function(v) Settings.AimShoulderOffset = v end, 0.1)
+CreateNumberInput("SPEED", Settings.FlySpeed, 20, 600, "", function(v) Settings.FlySpeed = v end, 1)
+CreateNumberInput("PATH SPD", Settings.ApproachSpeed, 15, 250, "", function(v) Settings.ApproachSpeed = v end, 1)
+CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v) Settings.OrbitSpeed = v end, 0.1)
+CreateNumberInput("ORB RAD", Settings.OrbitRadius, 2, 35, "", function(v) Settings.OrbitRadius = v end, 0.1)
 CreateNumberInput("HP RET", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
 	Settings.RetreatHpRatio = v / 100
 	Settings.ResumeHpRatio = math.clamp(Settings.RetreatHpRatio + 0.30, Settings.RetreatHpRatio + 0.05, 1.0)
-end)
-CreateNumberInput("H RET", Settings.RetreatHeight, 20, 1000, "", function(v) Settings.RetreatHeight = v end)
+end, 1)
+CreateNumberInput("H RET", Settings.RetreatHeight, 20, 1000, "", function(v) Settings.RetreatHeight = v end, 1)
 
 -- FLOATING BUTTON
 local OpenButton = Instance.new("ImageButton")
@@ -2310,4 +2417,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V4.9 LOADED")
+print("HHBD DANIEL SYSTEM V5.0 LOADED")
