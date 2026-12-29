@@ -17,7 +17,6 @@ local Settings = {
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
 	Height = 0.5,
-	AimHeight = 2,
 
 	-- Pathfinding ổn định: hạn chế tính lại đường khi target di chuyển
 	PathRepathInterval = 0.65,
@@ -52,11 +51,6 @@ local Settings = {
 	MaxEvadeDuration = 4.5,
 	EvadeRepathCooldown = 0.45,
 
-	-- Aim Lock: dự đoán nhẹ + làm mượt theo delta-time thực
-	AimLeadTime = 0.12,
-	AimSmoothness = 14,
-	AimMaxTurnDegPerSec = 420,
-	AimShoulderOffset = 0.65,
 
 	-- Attack pattern: "Orbit" (ưu tiên mặc định) hoặc "Behind"
 	AttackMode = "Orbit",
@@ -93,7 +87,6 @@ local States = {
 	AutoFully = false,
 	ManualTarget = false,
 	Fly = false,
-	Aim = false,
 	Survival = true,
 	Intelligent = true,
 	Pathfinder = true,
@@ -117,8 +110,6 @@ local TargetInvalidSince = nil
 local TargetInvalidReason = nil
 local PathRequestId = 0
 local OrbitAngle = 0
-local SmoothedAimCFrame
-local lastAimClock
 
 -- Pathfinding state
 local Waypoints = {}
@@ -946,7 +937,6 @@ local function CreateAutoFullyButton()
 
 		if on then
 			States.Fly = true
-			States.Aim = true
 			States.Survival = true
 			States.Intelligent = true
 			States.Pathfinder = true
@@ -963,8 +953,6 @@ local function CreateAutoFullyButton()
 			LastPathGoalPos = nil
 			ResetEvadeState()
 			ResetEscapeState()
-			SmoothedAimCFrame = nil
-			lastAimClock = nil
 
 			for k in pairs(Buttons) do
 				SyncButtonVisual(k, States[k] == true)
@@ -974,15 +962,11 @@ local function CreateAutoFullyButton()
 			Status.TextColor3 = COLORS.Neon
 		else
 			States.Fly = false
-			States.Aim = false
 			States.Retreating = false
 			CurrentMoveSpeed = 0
 			ResetEvadeState()
 			ResetEscapeState()
-			SmoothedAimCFrame = nil
-			lastAimClock = nil
 			SyncButtonVisual("Fly", false)
-			SyncButtonVisual("Aim", false)
 			Indicator.Text = "OFF"
 			Status.Text = "● AUTO FULLY OFF"
 			Status.TextColor3 = COLORS.Gray
@@ -1210,7 +1194,6 @@ CreateButton("AUTO FULLY (RANK)", "AutoFullyRank", false, false, function(isOn)
 	if isOn then
 		-- Preset Rank: bật các tính năng chính, tắt Pathfinder và chuyển sang Behind.
 		States.Fly = true
-		States.Aim = true
 		States.Survival = true
 		States.Intelligent = true
 		States.Pathfinder = false
@@ -1235,12 +1218,9 @@ CreateButton("AUTO FULLY (RANK)", "AutoFullyRank", false, false, function(isOn)
 		LastPathGoalPos = nil
 		ResetEvadeState()
 		ResetEscapeState()
-		SmoothedAimCFrame = nil
-		lastAimClock = nil
 	else
-		-- Tắt Rank: dừng bay/aim và các tiện ích được preset bật.
+		-- Tắt Rank: dừng bay và các tiện ích được preset bật.
 		States.Fly = false
-		States.Aim = false
 		States.AFK = false
 		States.AFKRewards = false
 		States.ESP = false
@@ -1249,8 +1229,6 @@ CreateButton("AUTO FULLY (RANK)", "AutoFullyRank", false, false, function(isOn)
 		SetStatsGuiVisible(false)
 		ClearAllESP()
 		CurrentMoveSpeed = 0
-		SmoothedAimCFrame = nil
-		lastAimClock = nil
 	end
 
 	for key in pairs(Buttons) do
@@ -1296,12 +1274,6 @@ CreateButton("PATHFINDER", "Pathfinder", true, false, function(isOn)
 	end
 end)
 CreateAttackModeSelector()
-CreateButton("CAM LOCK", "Aim", false, false, function(isOn)
-	if not isOn then
-		SmoothedAimCFrame = nil
-		lastAimClock = nil
-	end
-end)
 CreateButton("SURVIVAL", "Survival", true, false, function(isOn)
 	if not isOn then States.Retreating = false end
 end)
@@ -1412,13 +1384,8 @@ RefreshAFKStatsUI()
 -- NUMERIC SETTINGS: kéo thanh trượt HOẶC nhập số trực tiếp
 CreateSectionHeader("TUNE / CUSTOMIZE")
 CreateNumberInput("DISTANCE", Settings.Distance, 0.5, 4.5, "", function(v) Settings.Distance = v end, 0.1)
-CreateNumberInput("AIM HEIGHT", Settings.AimHeight, -5, 10, "", function(v) Settings.AimHeight = v end, 0.1)
 CreateNumberInput("FLY HEIGHT", Settings.Height, -10, 20, "", function(v) Settings.Height = v end, 0.1)
 CreateNumberInput("ENGAGE DIST", Settings.EngageDistance, 3, 60, "", function(v) Settings.EngageDistance = v end, 0.5)
-CreateNumberInput("AIM LEAD", Settings.AimLeadTime, 0, 1, "s", function(v) Settings.AimLeadTime = v end, 0.01)
-CreateNumberInput("AIM SMOOTH", Settings.AimSmoothness, 1, 40, "", function(v) Settings.AimSmoothness = v end, 0.5)
-CreateNumberInput("AIM TURN", Settings.AimMaxTurnDegPerSec, 30, 1080, "", function(v) Settings.AimMaxTurnDegPerSec = v end, 5)
-CreateNumberInput("AIM OFFSET", Settings.AimShoulderOffset, -3, 3, "", function(v) Settings.AimShoulderOffset = v end, 0.1)
 CreateNumberInput("SPEED", Settings.FlySpeed, 20, 600, "", function(v) Settings.FlySpeed = v end, 1)
 CreateNumberInput("PATH SPD", Settings.ApproachSpeed, 15, 250, "", function(v) Settings.ApproachSpeed = v end, 1)
 CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v) Settings.OrbitSpeed = v end, 0.1)
@@ -2289,7 +2256,7 @@ RunService.Heartbeat:Connect(function(dt)
 			local directGoal = targetRoot.Position + lead
 				+ Vector3.new(0, Settings.Height, 0)
 
-			MoveTowards(root, directGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
+			MoveTowards(root, directGoal, dt, targetRoot.Position, Settings.FlySpeed, true)
 			Status.Text = "● BRAINDEAD FLY"
 			Status.TextColor3 = COLORS.Amber
 			LastRootPos = root.Position
@@ -2469,66 +2436,11 @@ RunService.Heartbeat:Connect(function(dt)
 	LastRootPos = root.Position
 end)
 
--- CAMERA LOCK
-RunService:BindToRenderStep(
-	"HHBD_CameraLock",
-	Enum.RenderPriority.Camera.Value + 1,
-	function()
-		if not States.Aim or States.Retreating then
-			SmoothedAimCFrame = nil
-			lastAimClock = nil
-			return
-		end
-
-		UpdateTarget()
-		if not Target then
-			SmoothedAimCFrame = nil
-			lastAimClock = nil
-			return
-		end
-
-		local _, _, root = GetCharacter(Target)
-		if not root then
-			SmoothedAimCFrame = nil
-			lastAimClock = nil
-			return
-		end
-
-		local camera = workspace.CurrentCamera
-		local now = os.clock()
-		local realDt = lastAimClock and math.clamp(now - lastAimClock, 0.001, 0.05) or (1 / 60)
-		lastAimClock = now
-
-		local vel = root.AssemblyLinearVelocity
-		local predictedPos = root.Position
-			+ Vector3.new(vel.X * Settings.AimLeadTime, Settings.AimHeight, vel.Z * Settings.AimLeadTime)
-			+ (root.CFrame.RightVector * Settings.AimShoulderOffset)
-
-		local camPos = camera.CFrame.Position
-		local desiredCFrame = CFrame.lookAt(camPos, predictedPos)
-
-		local current = SmoothedAimCFrame or camera.CFrame
-		current = CFrame.lookAt(camPos, camPos + current.LookVector)
-
-		local alpha = 1 - math.exp(-Settings.AimSmoothness * realDt)
-		local blended = current:Lerp(desiredCFrame, alpha)
-
-		local maxAngleRad = math.rad(Settings.AimMaxTurnDegPerSec * realDt)
-		local dot = math.clamp(current.LookVector:Dot(blended.LookVector), -1, 1)
-		local angle = math.acos(dot)
-		if angle > maxAngleRad and angle > 1e-4 then
-			blended = current:Lerp(blended, maxAngleRad / angle)
-		end
-
-		SmoothedAimCFrame = CFrame.lookAt(camPos, camPos + blended.LookVector)
-		camera.CFrame = SmoothedAimCFrame
-	end
-)
-
+-- AIM LOCK đã được gỡ hoàn toàn
 
 
 -- ==========================================
--- HHBD KEY GATE | V5.4
+-- HHBD KEY GATE | V5.5
 -- Lưu ý: kiểm tra ở LocalScript chỉ là khóa giao diện,
 -- không thể bảo vệ Key khỏi người có quyền đọc mã nguồn.
 -- ==========================================
@@ -2739,4 +2651,4 @@ else
     MakeDraggable(KeyFrame, KeyTitle)
 end
 
-print("HHBD DANIEL SYSTEM V5.4 LOADED")
+print("HHBD DANIEL SYSTEM V5.6 LOADED")
