@@ -17,7 +17,7 @@ local Settings = {
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
 	Height = 0.5,
-	AimHeight = 0,
+	AimHeight = 2,
 
 	-- Pathfinding mượt (Smoothing + Lookahead + Deadband)
 	PathRepathInterval = 0.55,
