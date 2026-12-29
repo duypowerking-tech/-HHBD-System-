@@ -15,7 +15,7 @@ local Settings = {
 	FlySpeed = 115,
 	ApproachSpeed = 250,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
-	Distance = 3.5,
+	Distance = 4,
 	Height = 0.5,
 	AimHeight = 2,
 
