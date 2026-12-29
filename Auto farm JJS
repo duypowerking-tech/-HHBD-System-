@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V4.6 (FULL) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V4.7 (TARGET LOCK + STABLE PATHFINDER) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,20 +13,26 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
 	FlySpeed = 115,
-	ApproachSpeed = 62,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	ApproachSpeed = 100,      -- Bay chậm khi tự tìm đường tới kẻ địch
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
-	Height = 0.5,
+	Height = 1,
 	AimHeight = 2,
 
-	-- Pathfinding mượt (Smoothing + Lookahead + Deadband)
-	PathRepathInterval = 0.35,
-	PathGoalDeadband = 7,
+	-- Pathfinding ổn định: hạn chế tính lại đường khi target di chuyển
+	PathRepathInterval = 0.65,
+	PathGoalDeadband = 12,
 	WaypointReachRadius = 6,
 	PathAccelSmoothness = 8,
 	PathAgentRadius = 2.5,
 	PathAgentHeight = 5,
 	PathWaypointSpacing = 8,
+	TargetPredictionTime = 0.22, -- Dự đoán nhẹ vị trí target đang di chuyển
+	MaxTargetLeadDistance = 10,  -- Giới hạn khoảng dự đoán để tránh lệch đường
+
+	-- Target lock: chống đổi mục tiêu do trạng thái chập chờn
+	TargetLockDuration = 6,      -- Thời gian khóa tối thiểu
+	TargetInvalidGrace = 2.2,    -- Chỉ bỏ target nếu điều kiện lỗi kéo dài
 
 	-- Ngưỡng tốc độ < 40% & thoát nhà / quẹo tự động / quét 1000m x 1000m
 	SpeedRatioThreshold = 0.40,
@@ -103,6 +109,10 @@ local Target
 local ManualTargetUserId
 local TargetHealthConn
 local TargetDiedConn
+local TargetLockStartedAt = 0
+local TargetInvalidSince = nil
+local TargetInvalidReason = nil
+local PathRequestId = 0
 local OrbitAngle = 0
 local SmoothedAimCFrame
 local lastAimClock
@@ -1626,7 +1636,11 @@ local function ComputeDetourPath(startPos, goalPos, targetChar, isEscape)
 
 	if PathComputing then return end
 	PathComputing = true
-	LastPathGoalPos = goalPos
+	PathRequestId += 1
+	local requestId = PathRequestId
+	local targetAtRequest = Target
+	local requestedGoal = goalPos
+	LastPathGoalPos = requestedGoal
 	task.spawn(function()
 		local ok, path = pcall(function()
 			local p = PathfindingService:CreatePath({
@@ -1639,16 +1653,21 @@ local function ComputeDetourPath(startPos, goalPos, targetChar, isEscape)
 			return p
 		end)
 
-		if ok and path and path.Status == Enum.PathStatus.Success then
-			Waypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
-			WaypointIndex = 1
-		else
-			-- Không có đường hợp lệ: giữ nguyên vị trí và thử tính lại ở vòng sau.
-			Waypoints = {}
-			WaypointIndex = 1
-			LastPathGoalPos = nil
+		-- Bỏ kết quả cũ nếu target đã đổi trong lúc Pathfinding đang chạy.
+		if requestId == PathRequestId and Target == targetAtRequest then
+			if ok and path and path.Status == Enum.PathStatus.Success then
+				Waypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
+				WaypointIndex = 1
+			else
+				-- Không có đường hợp lệ: giữ nguyên vị trí và thử tính lại ở vòng sau.
+				Waypoints = {}
+				WaypointIndex = 1
+				LastPathGoalPos = nil
+			end
 		end
-		PathComputing = false
+		if requestId == PathRequestId then
+			PathComputing = false
+		end
 	end)
 end
 
@@ -1666,6 +1685,13 @@ local function SetTarget(newTarget)
 	Target = newTarget
 
 	if newTarget ~= prevTarget then
+		TargetLockStartedAt = newTarget and os.clock() or 0
+		TargetInvalidSince = nil
+		TargetInvalidReason = nil
+
+		-- Hủy hiệu lực mọi kết quả path cũ đang tính dở.
+		PathRequestId += 1
+		PathComputing = false
 		table.clear(Waypoints)
 		WaypointIndex = 1
 		LastPathComputeTime = 0
@@ -1744,21 +1770,41 @@ local function UpdateTarget()
 	end
 
 	if Target then
-		local _, _, tRoot = GetCharacter(Target)
-		if not tRoot then
+		local _, targetHum, tRoot = GetCharacter(Target)
+		local invalidReason = nil
+
+		if not tRoot or not targetHum or targetHum.Health <= 0 then
+			-- Mục tiêu thật sự biến mất/chết: bỏ ngay, không giữ khóa giả.
 			SetTarget(nil)
-		elseif IsTargetTooHigh(tRoot) then
-			Status.Text = "● HIGH >2X"
-			Status.TextColor3 = COLORS.Amber
-			SetTarget(nil)
-		elseif IsTargetBelow(tRoot) then
-			Status.Text = "● TARGET BELOW - SKIP"
-			Status.TextColor3 = COLORS.Amber
-			SetTarget(nil)
-		elseif IsTargetOutOfRange(tRoot) then
-			Status.Text = "● >1000M SKIP"
-			Status.TextColor3 = COLORS.Amber
-			SetTarget(nil)
+		else
+			if IsTargetTooHigh(tRoot) then
+				invalidReason = "● HIGH >2X"
+			elseif IsTargetBelow(tRoot) then
+				invalidReason = "● TARGET BELOW"
+			elseif IsTargetOutOfRange(tRoot) then
+				invalidReason = "● >1000M"
+			end
+
+			if invalidReason then
+				if not TargetInvalidSince then
+					TargetInvalidSince = os.clock()
+					TargetInvalidReason = invalidReason
+				end
+
+				Status.Text = TargetInvalidReason .. " - CHECKING"
+				Status.TextColor3 = COLORS.Amber
+
+				-- Giữ target qua những lần chập chờn ngắn; chỉ bỏ khi lỗi kéo dài.
+				local invalidDuration = os.clock() - TargetInvalidSince
+				local lockDuration = os.clock() - TargetLockStartedAt
+				if invalidDuration >= Settings.TargetInvalidGrace
+					and lockDuration >= Settings.TargetLockDuration then
+					SetTarget(nil)
+				end
+			else
+				TargetInvalidSince = nil
+				TargetInvalidReason = nil
+			end
 		end
 	end
 
@@ -1987,10 +2033,22 @@ RunService.Heartbeat:Connect(function(dt)
 	local distToTarget = (targetRoot.Position - root.Position).Magnitude
 
 	if distToTarget > Settings.EngageDistance then
-		local goalMoved = (not LastPathGoalPos) or ((targetRoot.Position - LastPathGoalPos).Magnitude > Settings.PathGoalDeadband)
-		if ((now - LastPathComputeTime) >= Settings.PathRepathInterval and goalMoved) or #Waypoints == 0 then
+		-- Dự đoán nhẹ vị trí target theo vận tốc, có giới hạn để tránh goal nhảy quá xa.
+		local targetVelocity = targetRoot.AssemblyLinearVelocity
+		local lead = targetVelocity * Settings.TargetPredictionTime
+		if lead.Magnitude > Settings.MaxTargetLeadDistance then
+			lead = lead.Unit * Settings.MaxTargetLeadDistance
+		end
+		local predictedGoal = targetRoot.Position + lead
+
+		-- Chỉ yêu cầu path mới khi đủ thời gian và goal đã lệch đáng kể.
+		local goalMoved = (not LastPathGoalPos)
+			or ((predictedGoal - LastPathGoalPos).Magnitude > Settings.PathGoalDeadband)
+		local pathMissing = (#Waypoints == 0 and not PathComputing)
+		if (now - LastPathComputeTime >= Settings.PathRepathInterval)
+			and (goalMoved or pathMissing) and not PathComputing then
 			LastPathComputeTime = now
-			ComputeDetourPath(root.Position, targetRoot.Position, targetChar, false)
+			ComputeDetourPath(root.Position, predictedGoal, targetChar, false)
 		end
 
 		if #Waypoints == 0 then
