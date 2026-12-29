@@ -308,7 +308,7 @@ Main.Size = PANEL_OPEN_SIZE
 Main.Position = UDim2.new(0.5, -math.floor(PANEL_OPEN_SIZE.X.Offset / 2), 0.5, -math.floor(PANEL_OPEN_SIZE.Y.Offset / 2))
 Main.BackgroundColor3 = COLORS.Background
 Main.BorderSizePixel = 0
-Main.Visible = true
+Main.Visible = false -- Chờ xác minh Key mới hiển thị GUI chính
 Main.ClipsDescendants = false
 Main.Parent = ScreenGui
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
@@ -1484,6 +1484,7 @@ OpenButton.Image = ""
 OpenButton.AutoButtonColor = false
 OpenButton.ClipsDescendants = false
 OpenButton.Parent = ScreenGui
+OpenButton.Visible = false -- Ẩn nút mở GUI cho tới khi Key hợp lệ
 Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(1, 0)
 
 local OpenGlow = AddCustomGlowFrame(OpenButton, UDim.new(1, 0), COLORS.Neon, 7, 0.78)
@@ -2524,4 +2525,153 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V5.2 LOADED")
+
+
+-- ==========================================
+-- HHBD KEY GATE | V5.3
+-- Lưu ý: kiểm tra ở LocalScript chỉ là khóa giao diện,
+-- không thể bảo vệ Key khỏi người có quyền đọc mã nguồn.
+-- ==========================================
+local KEY_URL = "https://loot-link.com/s?TmV70kLr"
+local VALID_KEY = "HHBD-NEW-YEAR-NU"
+
+local KeyFrame = Instance.new("Frame")
+KeyFrame.Name = "HHBD_KeySystem"
+KeyFrame.Size = UDim2.fromOffset(260, 214)
+KeyFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+KeyFrame.Position = UDim2.fromScale(0.5, 0.5)
+KeyFrame.BackgroundColor3 = COLORS.Background
+KeyFrame.BorderSizePixel = 0
+KeyFrame.ZIndex = 20
+KeyFrame.Parent = ScreenGui
+Instance.new("UICorner", KeyFrame).CornerRadius = UDim.new(0, 12)
+
+local KeyStroke = Instance.new("UIStroke")
+KeyStroke.Color = COLORS.Neon
+KeyStroke.Thickness = 1.5
+KeyStroke.Parent = KeyFrame
+
+local KeyTitle = Instance.new("TextLabel")
+KeyTitle.Size = UDim2.new(1, -16, 0, 34)
+KeyTitle.Position = UDim2.fromOffset(8, 5)
+KeyTitle.BackgroundTransparency = 1
+KeyTitle.Text = "HHBD / KEY VERIFICATION"
+KeyTitle.TextColor3 = COLORS.Neon
+KeyTitle.TextSize = 12
+KeyTitle.Font = Enum.Font.GothamBlack
+KeyTitle.Parent = KeyFrame
+
+local KeyDescription = Instance.new("TextLabel")
+KeyDescription.Size = UDim2.new(1, -20, 0, 18)
+KeyDescription.Position = UDim2.fromOffset(10, 36)
+KeyDescription.BackgroundTransparency = 1
+KeyDescription.Text = "Get your access key to continue"
+KeyDescription.TextColor3 = COLORS.Gray
+KeyDescription.TextSize = 8
+KeyDescription.Font = Enum.Font.Gotham
+KeyDescription.Parent = KeyFrame
+
+local KeyInput = Instance.new("TextBox")
+KeyInput.Size = UDim2.new(1, -24, 0, 32)
+KeyInput.Position = UDim2.fromOffset(12, 59)
+KeyInput.BackgroundColor3 = COLORS.InputBG
+KeyInput.TextColor3 = COLORS.White
+KeyInput.PlaceholderText = "Enter your key..."
+KeyInput.PlaceholderColor3 = COLORS.Gray
+KeyInput.Text = ""
+KeyInput.TextSize = 10
+KeyInput.Font = Enum.Font.GothamBold
+KeyInput.ClearTextOnFocus = false
+KeyInput.ZIndex = 21
+KeyInput.Parent = KeyFrame
+Instance.new("UICorner", KeyInput).CornerRadius = UDim.new(0, 7)
+
+local KeyLinkBox = Instance.new("TextBox")
+KeyLinkBox.Size = UDim2.new(1, -24, 0, 25)
+KeyLinkBox.Position = UDim2.fromOffset(12, 97)
+KeyLinkBox.BackgroundColor3 = COLORS.InputBG
+KeyLinkBox.TextColor3 = COLORS.Neon
+KeyLinkBox.Text = KEY_URL
+KeyLinkBox.TextSize = 7
+KeyLinkBox.Font = Enum.Font.Gotham
+KeyLinkBox.ClearTextOnFocus = false
+KeyLinkBox.TextEditable = false
+KeyLinkBox.ZIndex = 21
+KeyLinkBox.Parent = KeyFrame
+Instance.new("UICorner", KeyLinkBox).CornerRadius = UDim.new(0, 6)
+
+local function CreateKeyButton(buttonText, y, color)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, -24, 0, 29)
+    button.Position = UDim2.fromOffset(12, y)
+    button.BackgroundColor3 = color
+    button.Text = buttonText
+    button.TextColor3 = COLORS.White
+    button.TextSize = 9
+    button.Font = Enum.Font.GothamBlack
+    button.AutoButtonColor = false
+    button.ZIndex = 21
+    button.Parent = KeyFrame
+    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 7)
+    return button
+end
+
+local GetKeyButton = CreateKeyButton("GET KEY  /  COPY LINK", 129, COLORS.NeonPurple)
+local CheckKeyButton = CreateKeyButton("CHECK KEY", 164, COLORS.Green)
+
+local KeyStatus = Instance.new("TextLabel")
+KeyStatus.Size = UDim2.new(1, -16, 0, 15)
+KeyStatus.Position = UDim2.fromOffset(8, 196)
+KeyStatus.BackgroundTransparency = 1
+KeyStatus.Text = "● WAITING FOR KEY"
+KeyStatus.TextColor3 = COLORS.Amber
+KeyStatus.TextSize = 8
+KeyStatus.Font = Enum.Font.GothamBold
+KeyStatus.Parent = KeyFrame
+
+GetKeyButton.Activated:Connect(function()
+    local copied = false
+    if typeof(setclipboard) == "function" then
+        copied = pcall(setclipboard, KEY_URL)
+    end
+
+    if copied then
+        KeyStatus.Text = "● LINK COPIED!"
+        KeyStatus.TextColor3 = COLORS.Green
+    else
+        -- Roblox LocalScript thông thường không có API clipboard.
+        -- Hiển thị link trong ô riêng để người dùng tự sao chép.
+        KeyLinkBox.TextEditable = true
+        KeyLinkBox:CaptureFocus()
+        KeyLinkBox.CursorPosition = #KeyLinkBox.Text + 1
+        KeyStatus.Text = "● SELECT LINK ABOVE TO COPY"
+        KeyStatus.TextColor3 = COLORS.Amber
+    end
+end)
+
+CheckKeyButton.Activated:Connect(function()
+    if KeyInput.Text == VALID_KEY then
+        KeyStatus.Text = "● KEY VERIFIED!"
+        KeyStatus.TextColor3 = COLORS.Green
+        CheckKeyButton.Active = false
+        GetKeyButton.Active = false
+        task.wait(0.35)
+        KeyFrame:Destroy()
+        Main.Visible = true
+        OpenButton.Visible = true
+        isOpen = true
+        Status.Text = "● KEY VERIFIED / READY"
+        Status.TextColor3 = COLORS.Green
+    else
+        KeyStatus.Text = "● INVALID KEY! TRY AGAIN"
+        KeyStatus.TextColor3 = COLORS.Red
+        KeyInput.Text = ""
+        Tween(KeyFrame, {Position = UDim2.fromScale(0.48, 0.5)}, 0.06)
+        task.wait(0.07)
+        Tween(KeyFrame, {Position = UDim2.fromScale(0.5, 0.5)}, 0.12)
+    end
+end)
+
+MakeDraggable(KeyFrame, KeyTitle)
+
+print("HHBD DANIEL SYSTEM V5.3 LOADED")
