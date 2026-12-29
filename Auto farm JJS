@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V4.8 (NON-BLOCKING PATH UPDATE) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V4.9 (PATHFINDER TOGGLE) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -94,6 +94,7 @@ local States = {
 	Aim = false,
 	Survival = true,
 	Intelligent = true,
+	Pathfinder = true,
 	Retreating = false,
 
 	-- AFK & Sub-features
@@ -356,7 +357,7 @@ local HeaderTitle = Instance.new("TextLabel")
 HeaderTitle.Size = UDim2.new(1, -36, 1, 0)
 HeaderTitle.Position = UDim2.fromOffset(8, 0)
 HeaderTitle.BackgroundTransparency = 1
-HeaderTitle.Text = "HHBD / FLY V4.6"
+HeaderTitle.Text = "HHBD / FLY V4.9"
 HeaderTitle.TextColor3 = COLORS.White
 HeaderTitle.TextSize = 10
 HeaderTitle.Font = Enum.Font.GothamBlack
@@ -946,6 +947,7 @@ local function CreateAutoFullyButton()
 			States.Aim = true
 			States.Survival = true
 			States.Intelligent = true
+			States.Pathfinder = true
 			States.AFK = true
 			States.AFKRewards = true
 			States.ESP = true
@@ -1112,6 +1114,25 @@ CreateButton("AUTO FLY", "Fly", false, false, function(isOn)
 		LastPathGoalPos = nil
 		ResetEvadeState()
 		ResetEscapeState()
+	end
+end)
+CreateButton("PATHFINDER", "Pathfinder", true, false, function(isOn)
+	-- Vô hiệu hóa kết quả tính đường đang chạy và dọn trạng thái path cũ.
+	PathRequestId += 1
+	PathComputing = false
+	table.clear(Waypoints)
+	WaypointIndex = 1
+	LastPathComputeTime = 0
+	LastPathGoalPos = nil
+	ResetEscapeState()
+	ResetEvadeState()
+
+	if isOn then
+		Status.Text = "● PATHFINDER ON"
+		Status.TextColor3 = COLORS.Green
+	else
+		Status.Text = "● BRAINDEAD FLY ON"
+		Status.TextColor3 = COLORS.Amber
 	end
 end)
 CreateAttackModeSelector()
@@ -2036,6 +2057,30 @@ RunService.Heartbeat:Connect(function(dt)
 	local distToTarget = (targetRoot.Position - root.Position).Magnitude
 
 	if distToTarget > Settings.EngageDistance then
+		if not States.Pathfinder then
+			-- Chế độ đơn giản: bay thẳng tới mục tiêu, không tính path hay né đường.
+			PathRequestId += 1
+			PathComputing = false
+			table.clear(Waypoints)
+			WaypointIndex = 1
+			ResetEscapeState()
+			ResetEvadeState()
+
+			local velocity = targetRoot.AssemblyLinearVelocity
+			local lead = velocity * Settings.TargetPredictionTime
+			if lead.Magnitude > Settings.MaxTargetLeadDistance then
+				lead = lead.Unit * Settings.MaxTargetLeadDistance
+			end
+			local directGoal = targetRoot.Position + lead
+				+ Vector3.new(0, Settings.Height, 0)
+
+			MoveTowards(root, directGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
+			Status.Text = "● BRAINDEAD FLY"
+			Status.TextColor3 = COLORS.Amber
+			LastRootPos = root.Position
+			return
+		end
+
 		-- Dự đoán nhẹ vị trí target theo vận tốc, có giới hạn để tránh goal nhảy quá xa.
 		local targetVelocity = targetRoot.AssemblyLinearVelocity
 		local lead = targetVelocity * Settings.TargetPredictionTime
@@ -2265,4 +2310,4 @@ RunService:BindToRenderStep(
 	end
 )
 
-print("HHBD DANIEL SYSTEM V4.8 LOADED")
+print("HHBD DANIEL SYSTEM V4.9 LOADED")
