@@ -19,13 +19,17 @@ local Settings = {
 	Height = 0.5,
 
 	-- Pathfinding ổn định: hạn chế tính lại đường khi target di chuyển
-	PathRepathInterval = 0.65,
-	PathGoalDeadband = 12,
-	WaypointReachRadius = 6,
-	PathAccelSmoothness = 8,
+	PathRepathInterval = 0.85,
+	PathRepathMinInterval = 0.55,
+	PathRepathMaxInterval = 1.35,
+	PathComputeCooldown = 0.25,
+	PathMaxWaypoints = 80,
+	PathGoalDeadband = 10,
+	WaypointReachRadius = 5,
+	PathAccelSmoothness = 6.5,
 	PathAgentRadius = 2.5,
 	PathAgentHeight = 5,
-	PathWaypointSpacing = 8,
+	PathWaypointSpacing = 6,
 	TargetPredictionTime = 0.22, -- Dự đoán nhẹ vị trí target đang di chuyển
 	MaxTargetLeadDistance = 10,  -- Giới hạn khoảng dự đoán để tránh lệch đường
 
@@ -66,7 +70,7 @@ local Settings = {
 	RetreatHeight = 180,
 
 	-- Obstacle / Stall detection
-	StallTriggerTime = 0.35,
+	StallTriggerTime = 0.7,
 	SidestepDistance = 14,
 
 	-- Height filter (mục tiêu cao hơn 2 lần cơ thể -> bỏ qua khi không ghim tay)
@@ -117,6 +121,10 @@ local WaypointIndex = 1
 local LastPathComputeTime = 0
 local LastPathGoalPos
 local PathComputing = false
+local LastPathRequestStartedAt = 0
+local LastPathResultAt = 0
+local PathFailureCount = 0
+local LastPathStartPos
 local CurrentMoveSpeed = 0
 
 -- Escape / Indoor Exit / Detour state
@@ -1805,11 +1813,27 @@ local function SmoothWaypoints(rawPoints, originPos, targetChar)
 	return simplified
 end
 
+local function FindNearestWaypointIndex(points, fromPos)
+	if not points or #points == 0 then return 1 end
+	local bestIndex = 1
+	local bestDistance = math.huge
+	for i = 1, #points do
+		local distance = (points[i].Position - fromPos).Magnitude
+		if distance < bestDistance then
+			bestDistance = distance
+			bestIndex = i
+		end
+	end
+	return bestIndex
+end
+
 local function ComputeDetourPath(startPos, goalPos, targetChar, isEscape)
+	local now = os.clock()
 	if isEscape then
 		if EscapeComputing then return end
 		EscapeComputing = true
 		EscapeGoalPos = goalPos
+		local escapeStart = startPos
 		task.spawn(function()
 			local ok, path = pcall(function()
 				local p = PathfindingService:CreatePath({
@@ -1817,59 +1841,66 @@ local function ComputeDetourPath(startPos, goalPos, targetChar, isEscape)
 					AgentHeight = Settings.PathAgentHeight,
 					AgentCanJump = true,
 					WaypointSpacing = Settings.PathWaypointSpacing,
-					Costs = {
-						Water = 1.4,
-						Mud = 1.5
-					}
+					Costs = { Water = 1.4, Mud = 1.5 }
 				})
-				p:ComputeAsync(startPos, goalPos)
+				p:ComputeAsync(escapeStart, goalPos)
 				return p
 			end)
 			if ok and path and path.Status == Enum.PathStatus.Success then
-				EscapeWaypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
-				EscapeIndex = 1
-			else
-				EscapeWaypoints = { { Position = goalPos, Action = Enum.PathWaypointAction.Walk } }
-				EscapeIndex = 1
+				local points = SmoothWaypoints(path:GetWaypoints(), escapeStart, targetChar)
+				if #points > 0 then
+					EscapeWaypoints = points
+					EscapeIndex = FindNearestWaypointIndex(points, LastRootPos or escapeStart)
+				end
 			end
 			EscapeComputing = false
 		end)
 		return
 	end
 
-	if PathComputing then return end
+	-- Không tạo thêm request khi request trước vẫn đang chạy hoặc vừa mới được gửi.
+	if PathComputing or (now - LastPathRequestStartedAt) < Settings.PathComputeCooldown then return end
 	PathComputing = true
+	LastPathRequestStartedAt = now
 	PathRequestId += 1
 	local requestId = PathRequestId
 	local targetAtRequest = Target
 	local requestedGoal = goalPos
-	LastPathGoalPos = requestedGoal
+	local requestStart = startPos
+	LastPathStartPos = startPos
+
 	task.spawn(function()
 		local ok, path = pcall(function()
 			local p = PathfindingService:CreatePath({
 				AgentRadius = Settings.PathAgentRadius,
 				AgentHeight = Settings.PathAgentHeight,
 				AgentCanJump = true,
-				WaypointSpacing = Settings.PathWaypointSpacing
+				WaypointSpacing = Settings.PathWaypointSpacing,
+				Costs = { Water = 1.4, Mud = 1.5 }
 			})
-			p:ComputeAsync(startPos, goalPos)
+			p:ComputeAsync(requestStart, requestedGoal)
 			return p
 		end)
 
-		-- Bỏ kết quả cũ nếu target đã đổi trong lúc Pathfinding đang chạy.
 		if requestId == PathRequestId and Target == targetAtRequest then
 			if ok and path and path.Status == Enum.PathStatus.Success then
-				local newWaypoints = SmoothWaypoints(path:GetWaypoints(), startPos, targetChar)
+				local newWaypoints = SmoothWaypoints(path:GetWaypoints(), requestStart, targetChar)
 				if #newWaypoints > 0 then
-					-- Chỉ thay đường hiện tại khi đường mới đã tính xong thành công.
+					-- Chọn waypoint gần vị trí hiện tại nhất, tránh quay ngược về đầu đường.
+					local currentPos = LastRootPos or requestStart
+					local nextIndex = FindNearestWaypointIndex(newWaypoints, currentPos)
 					Waypoints = newWaypoints
-					WaypointIndex = 1
+					WaypointIndex = nextIndex
+					LastPathGoalPos = requestedGoal
+					PathFailureCount = 0
+				else
+					PathFailureCount += 1
 				end
 			else
-				-- Giữ đường cũ nếu lần tính mới thất bại; tránh đứng chờ và retry dồn dập.
-				-- Nếu chưa từng có đường, vòng lặp di chuyển sẽ dùng hướng tiếp cận tạm.
-				LastPathGoalPos = goalPos
+				PathFailureCount += 1
+				-- Giữ đường cũ nếu còn; nếu chưa có đường thì vòng lặp tiếp cận tạm.
 			end
+			LastPathResultAt = os.clock()
 		end
 		if requestId == PathRequestId then
 			PathComputing = false
@@ -2305,10 +2336,11 @@ RunService.Heartbeat:Connect(function(dt)
 			navGoal += Vector3.new(0, 4.5, 0)
 		end
 
-		if wp and (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints then
+		-- Bỏ qua các waypoint đã đi qua để tránh rung/đổi hướng liên tục.
+		while wp and (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints do
 			WaypointIndex += 1
 			wp = Waypoints[WaypointIndex]
-			if wp then navGoal = wp.Position + Vector3.new(0, Settings.Height, 0) end
+			navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0)) or navGoal
 		end
 
 		local moveDir = navGoal - root.Position
@@ -2318,7 +2350,7 @@ RunService.Heartbeat:Connect(function(dt)
 		local slowTriggered = false
 		if LastRootPos and dt > 0 then
 			local actualSpeed = (root.Position - LastRootPos).Magnitude / dt
-			local expectedSpeed = math.max(CurrentMoveSpeed, Settings.ApproachSpeed)
+			local expectedSpeed = math.max(CurrentMoveSpeed, Settings.ApproachSpeed * 0.65)
 			if actualSpeed < expectedSpeed * Settings.SpeedRatioThreshold then
 				StallTimer += dt
 			else
@@ -2394,8 +2426,6 @@ RunService.Heartbeat:Connect(function(dt)
 			if EvadeClearTimer >= Settings.EvadeClearConfirmTime or elapsedEvade >= Settings.MaxEvadeDuration then
 				local prevDir = LockedEvadeDir
 				ResetEvadeState()
-				table.clear(Waypoints)
-				WaypointIndex = 1
 				if (now - LastEvadeRepathTime) >= Settings.EvadeRepathCooldown then
 					LastEvadeRepathTime = now
 					LastPathComputeTime = now
