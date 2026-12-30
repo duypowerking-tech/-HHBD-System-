@@ -1,4 +1,4 @@
--- HHBD DANIEL | DARK NEON FLY SYSTEM V5.2 (AUTO FULLY RANK) -- Roblox Studio -- LocalScript: StarterPlayerScripts
+-- HHBD DANIEL | DARK NEON FLY SYSTEM V6 Turbo (AUTO FULLY RANK) -- Roblox Studio -- LocalScript: StarterPlayerScripts
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -12,8 +12,8 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 -- SETTINGS (có thể chỉnh trực tiếp trên GUI)
 local Settings = {
-	FlySpeed = 600,
-	ApproachSpeed = 250,      -- Bay chậm khi tự tìm đường tới kẻ địch
+	FlySpeed = 1800,
+	ApproachSpeed = 1200,     -- Tốc độ tối đa khi Pathfinder tự tìm đường
 	EngageDistance = 15,     -- Vào gần hơn mức này -> chuyển sang tấn công chính
 	Distance = 3.5,
 	Height = 0.5,
@@ -1213,7 +1213,7 @@ CreateButton("AUTO FULLY (RANK)", "AutoFullyRank", false, false, function(isOn)
 
 		Settings.AttackMode = "Behind"
 		Settings.Distance = 4
-		Settings.FlySpeed = 300
+		Settings.FlySpeed = 1800
 
 		SetAntiAFK(true)
 		LastAFKRewardTime = os.clock()
@@ -1394,8 +1394,8 @@ CreateSectionHeader("TUNE / CUSTOMIZE")
 CreateNumberInput("DISTANCE", Settings.Distance, 0.5, 4.5, "", function(v) Settings.Distance = v end, 0.1)
 CreateNumberInput("FLY HEIGHT", Settings.Height, -10, 20, "", function(v) Settings.Height = v end, 0.1)
 CreateNumberInput("ENGAGE DIST", Settings.EngageDistance, 3, 60, "", function(v) Settings.EngageDistance = v end, 0.5)
-CreateNumberInput("SPEED", Settings.FlySpeed, 20, 600, "", function(v) Settings.FlySpeed = v end, 1)
-CreateNumberInput("PATH SPD", Settings.ApproachSpeed, 15, 250, "", function(v) Settings.ApproachSpeed = v end, 1)
+CreateNumberInput("SPEED", Settings.FlySpeed, 20, 3000, "", function(v) Settings.FlySpeed = v end, 1)
+CreateNumberInput("PATH SPD", Settings.ApproachSpeed, 15, 2000, "", function(v) Settings.ApproachSpeed = v end, 1)
 CreateNumberInput("ORB SPD", Settings.OrbitSpeed, 2, 40, "", function(v) Settings.OrbitSpeed = v end, 0.1)
 CreateNumberInput("ORB RAD", Settings.OrbitRadius, 2, 35, "", function(v) Settings.OrbitRadius = v end, 0.1)
 CreateNumberInput("HP RET", math.floor(Settings.RetreatHpRatio * 100), 5, 95, "%", function(v)
