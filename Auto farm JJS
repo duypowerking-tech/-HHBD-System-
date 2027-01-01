@@ -65,9 +65,9 @@ local Settings = {
 	-- Intelligent hunt rules (full map 1000m)
 	MaxHuntDistance = 1000,
 
-	RetreatHpRatio = 0.30,
+	RetreatHpRatio = 0.35,
 	ResumeHpRatio = 0.65,
-	RetreatHeight = 180,
+	RetreatHeight = 750,
 
 	-- Obstacle / Stall detection
 	StallTriggerTime = 0.7,
@@ -154,6 +154,7 @@ local EvadeStartTime = 0
 local EvadeClearTimer = 0
 local LastEvadeRepathTime = 0
 local LastRootPos
+local RetreatHoldPos = nil
 
 -- AFK / ESP tracking
 local IdledConn
@@ -563,6 +564,9 @@ local function RemoveESPForPlayer(p)
 		if data.Highlight then data.Highlight:Destroy() end
 		if data.Billboard then data.Billboard:Destroy() end
 		if data.Box then data.Box:Destroy() end
+		if data.Beam then data.Beam:Destroy() end
+		if data.Att0 then data.Att0:Destroy() end
+		if data.Att1 then data.Att1:Destroy() end
 		ESPObjects[p] = nil
 	end
 end
@@ -589,75 +593,162 @@ local function ApplyESPForPlayer(p)
 
 	local isPinned = (Target == p)
 	local existing = ESPObjects[p]
+	local myChar = Player.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 
-	if not existing or existing.Highlight.Parent ~= char then
+	if not existing or not existing.Highlight or existing.Highlight.Parent ~= char then
 		RemoveESPForPlayer(p)
 
 		local highlight = Instance.new("Highlight")
 		highlight.Name = "HHBD_ESP_Highlight"
 		highlight.FillTransparency = 0.65
-		highlight.OutlineTransparency = 0.05
+		highlight.OutlineTransparency = 0
 		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		highlight.Adornee = char
 		highlight.Parent = char
 
 		local box = Instance.new("SelectionBox")
 		box.Name = "HHBD_Pinned_Hitbox"
-		box.LineThickness = 0.08
-		box.SurfaceTransparency = 0.78
+		box.LineThickness = 0.09
+		box.SurfaceTransparency = 0.72
 		box.Adornee = root or char
 		box.Parent = char
 
 		local billboard = Instance.new("BillboardGui")
 		billboard.Name = "HHBD_ESP_Tag"
-		billboard.Size = UDim2.fromOffset(145, 44)
-		billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+		billboard.Size = UDim2.fromOffset(165, 58)
+		billboard.StudsOffset = Vector3.new(0, 3.6, 0)
 		billboard.AlwaysOnTop = true
 		billboard.Adornee = head
 		billboard.Parent = head
 
 		local label = Instance.new("TextLabel")
-		label.Size = UDim2.fromScale(1, 1)
+		label.Size = UDim2.new(1, 0, 0.72, 0)
 		label.BackgroundTransparency = 1
-		label.TextStrokeTransparency = 0.25
+		label.TextStrokeTransparency = 0.15
+		label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 		label.TextSize = 12
 		label.Font = Enum.Font.GothamBold
 		label.Text = p.Name
 		label.Parent = billboard
 
+		-- Thanh máu động (HP Bar) kèm viền neon
+		local hpBg = Instance.new("Frame")
+		hpBg.Size = UDim2.new(0.84, 0, 0, 6)
+		hpBg.Position = UDim2.new(0.08, 0, 0.78, 0)
+		hpBg.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
+		hpBg.BorderSizePixel = 0
+		hpBg.Parent = billboard
+		local hpCorner = Instance.new("UICorner")
+		hpCorner.CornerRadius = UDim.new(1, 0)
+		hpCorner.Parent = hpBg
+		local hpStroke = Instance.new("UIStroke")
+		hpStroke.Thickness = 1
+		hpStroke.Transparency = 0.35
+		hpStroke.Color = COLORS.White
+		hpStroke.Parent = hpBg
+
+		local hpFill = Instance.new("Frame")
+		hpFill.Size = UDim2.fromScale(1, 1)
+		hpFill.BackgroundColor3 = COLORS.Green
+		hpFill.BorderSizePixel = 0
+		hpFill.Parent = hpBg
+		local fillCorner = Instance.new("UICorner")
+		fillCorner.CornerRadius = UDim.new(1, 0)
+		fillCorner.Parent = hpFill
+
+		-- Tia Tracer Beam nối từ nhân vật của bạn tới đối thủ
+		local att0 = Instance.new("Attachment")
+		att0.Name = "HHBD_ESP_Att0"
+		local att1 = Instance.new("Attachment")
+		att1.Name = "HHBD_ESP_Att1"
+		att1.Parent = root or head
+
+		local beam = Instance.new("Beam")
+		beam.Name = "HHBD_ESP_Tracer"
+		beam.Attachment0 = att0
+		beam.Attachment1 = att1
+		beam.FaceCamera = true
+		beam.Width0 = 0.14
+		beam.Width1 = 0.06
+		beam.LightEmission = 1
+		beam.LightInfluence = 0
+		beam.Transparency = NumberSequence.new(0.25)
+		beam.Parent = att1
+
 		existing = {
 			Highlight = highlight,
 			Billboard = billboard,
 			TextLabel = label,
-			Box = box
+			HpFill = hpFill,
+			HpStroke = hpStroke,
+			Box = box,
+			Beam = beam,
+			Att0 = att0,
+			Att1 = att1
 		}
 		ESPObjects[p] = existing
 	end
 
-	if isPinned then
-		existing.Highlight.FillColor = Color3.fromRGB(255, 35, 55)
-		existing.Highlight.OutlineColor = Color3.fromRGB(255, 110, 120)
-		existing.Highlight.FillTransparency = 0.45
-		existing.Box.Visible = true
-		existing.Box.Color3 = Color3.fromRGB(255, 35, 55)
-		existing.Box.SurfaceColor3 = Color3.fromRGB(255, 35, 55)
-		existing.TextLabel.TextColor3 = Color3.fromRGB(255, 85, 95)
-	else
-		existing.Highlight.FillColor = COLORS.Neon
-		existing.Highlight.OutlineColor = COLORS.White
-		existing.Highlight.FillTransparency = 0.75
-		existing.Box.Visible = false
-		existing.TextLabel.TextColor3 = COLORS.Neon
+	-- Cập nhật điểm gốc của Tracer Beam
+	if existing.Att0 and myRoot then
+		if existing.Att0.Parent ~= myRoot then
+			existing.Att0.Parent = myRoot
+		end
+		existing.Beam.Enabled = true
+	elseif existing.Beam then
+		existing.Beam.Enabled = false
 	end
 
-	local myRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+	-- Hiệu ứng Pulse & Rainbow động theo thời gian
+	local now = os.clock()
+	local pulse = 0.5 + 0.5 * math.sin(now * 6)
+	local hue = (now * 0.35 + (p.UserId % 10) * 0.1) % 1
+	local rainbowColor = Color3.fromHSV(hue, 0.85, 1)
+
+	local maxHp = math.max(hum.MaxHealth, 1)
+	local hpRatio = math.clamp(hum.Health / maxHp, 0, 1)
+	local hpColor = Color3.fromRGB(235, 68, 92):Lerp(Color3.fromRGB(30, 215, 140), hpRatio)
+
+	existing.HpFill.Size = UDim2.new(hpRatio, 0, 1, 0)
+	existing.HpFill.BackgroundColor3 = hpColor
+
+	if isPinned then
+		local redPulse = Color3.fromRGB(255, 35, 55):Lerp(Color3.fromRGB(255, 140, 160), pulse * 0.55)
+		existing.Highlight.FillColor = Color3.fromRGB(255, 35, 55)
+		existing.Highlight.OutlineColor = redPulse
+		existing.Highlight.FillTransparency = 0.32 + pulse * 0.25
+		existing.Highlight.OutlineTransparency = 0
+		existing.Box.Visible = true
+		existing.Box.Color3 = redPulse
+		existing.Box.SurfaceColor3 = Color3.fromRGB(255, 35, 55)
+		existing.Box.LineThickness = 0.08 + pulse * 0.06
+		existing.TextLabel.TextColor3 = redPulse
+		existing.HpStroke.Color = redPulse
+		existing.Beam.Color = ColorSequence.new(Color3.fromRGB(255, 45, 70), Color3.fromRGB(255, 180, 60))
+		existing.Beam.Width0 = 0.22 + pulse * 0.1
+		existing.Beam.Width1 = 0.12
+	else
+		existing.Highlight.FillColor = rainbowColor
+		existing.Highlight.OutlineColor = COLORS.White
+		existing.Highlight.FillTransparency = 0.62 + pulse * 0.18
+		existing.Highlight.OutlineTransparency = 0.05
+		existing.Box.Visible = false
+		existing.TextLabel.TextColor3 = rainbowColor
+		existing.HpStroke.Color = rainbowColor
+		existing.Beam.Color = ColorSequence.new(COLORS.Neon, rainbowColor)
+		existing.Beam.Width0 = 0.12
+		existing.Beam.Width1 = 0.04
+	end
+
 	local distText = ""
 	if myRoot then
 		local dist = math.floor((head.Position - myRoot.Position).Magnitude)
 		distText = string.format(" [%dm]", dist)
 	end
 	local pinTag = isPinned and (States.ManualTarget and " [LOCK]" or " [GHIM]") or ""
-	existing.TextLabel.Text = string.format("%s%s%s\nHP: %d/%d", p.Name, pinTag, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
+	existing.TextLabel.Text = string.format("%s%s%s
+HP: %d/%d", p.Name, pinTag, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
 end
 
 local function SetAntiAFK(enabled)
@@ -2116,30 +2207,44 @@ Players.PlayerRemoving:Connect(function(p)
 end)
 RebuildPlayerPicker()
 
-local function MoveTowards(root, destination, dt, lookAtPos, speedOverride, smoothAccel)
+local function MoveTowards(root, destination, dt, lookAtPos, speedOverride, smoothAccel, ignoreChar)
 	local direction = destination - root.Position
 	local distance = direction.Magnitude
+	if distance <= 0.05 then return false end
 
-	if distance > 0.05 then
-		local targetSpeed = speedOverride or Settings.FlySpeed
-		if smoothAccel then
-			local alpha = 1 - math.exp(-Settings.PathAccelSmoothness * dt)
-			CurrentMoveSpeed = CurrentMoveSpeed + (targetSpeed - CurrentMoveSpeed) * alpha
-		else
-			CurrentMoveSpeed = targetSpeed
-		end
+	local targetSpeed = speedOverride or Settings.FlySpeed
+	if smoothAccel then
+		local alpha = 1 - math.exp(-Settings.PathAccelSmoothness * dt)
+		CurrentMoveSpeed = CurrentMoveSpeed + (targetSpeed - CurrentMoveSpeed) * alpha
+	else
+		CurrentMoveSpeed = targetSpeed
+	end
 
-		local step = math.min(CurrentMoveSpeed * dt, distance)
-		local newPosition = root.Position + direction.Unit * step
+	local maxStep = math.min(CurrentMoveSpeed * dt, distance)
+	local dirUnit = direction.Unit
+	local blocked = false
 
-		if lookAtPos then
-			local desired = CFrame.lookAt(newPosition, lookAtPos)
-			local rotAlpha = smoothAccel and (1 - math.exp(-10 * dt)) or 1
-			root.CFrame = root.CFrame:Lerp(desired, rotAlpha)
-		else
-			root.CFrame = CFrame.new(newPosition) * root.CFrame.Rotation
+	-- Raycast quét trước đúng quãng đường của frame hiện tại để chống xuyên tường
+	if ignoreChar ~= false then
+		local params = BuildRaycastParams(ignoreChar)
+		local hit = workspace:Raycast(root.Position, dirUnit * (maxStep + Settings.PathAgentRadius), params)
+		if hit and hit.Instance and hit.Instance.CanCollide then
+			maxStep = math.max(0, hit.Distance - Settings.PathAgentRadius - 0.35)
+			blocked = true
 		end
 	end
+
+	local newPosition = root.Position + dirUnit * maxStep
+
+	if lookAtPos then
+		local desired = CFrame.lookAt(newPosition, lookAtPos)
+		local rotAlpha = smoothAccel and (1 - math.exp(-10 * dt)) or 1
+		root.CFrame = root.CFrame:Lerp(desired, rotAlpha)
+	else
+		root.CFrame = CFrame.new(newPosition) * root.CFrame.Rotation
+	end
+
+	return blocked
 end
 
 -- ==========================================
@@ -2222,6 +2327,7 @@ RunService.Heartbeat:Connect(function(dt)
 
 	if not States.Fly then
 		States.Retreating = false
+		RetreatHoldPos = nil
 		CurrentMoveSpeed = 0
 		ResetEvadeState()
 		ResetEscapeState()
@@ -2235,22 +2341,39 @@ RunService.Heartbeat:Connect(function(dt)
 	if States.Survival then
 		if not States.Retreating and hpRatio < Settings.RetreatHpRatio then
 			States.Retreating = true
+			RetreatHoldPos = Vector3.new(root.Position.X, root.Position.Y + Settings.RetreatHeight, root.Position.Z)
 			ResetEvadeState()
 			ResetEscapeState()
-			Status.Text = string.format("● RET %.0f%%", hpRatio * 100)
+			Status.Text = string.format("● SURVIVAL %.0f%% -> +%.0fm", hpRatio * 100, Settings.RetreatHeight)
 			Status.TextColor3 = COLORS.Amber
 		elseif States.Retreating and hpRatio >= Settings.ResumeHpRatio then
 			States.Retreating = false
+			RetreatHoldPos = nil
 			Status.Text = "● FLY ON"
 			Status.TextColor3 = COLORS.Green
 		end
 	else
 		States.Retreating = false
+		RetreatHoldPos = nil
 	end
 
 	if States.Retreating then
-		local retreatDestination = Vector3.new(root.Position.X, root.Position.Y + Settings.RetreatHeight, root.Position.Z)
-		MoveTowards(root, retreatDestination, dt, nil, Settings.FlySpeed, true)
+		if not RetreatHoldPos then
+			RetreatHoldPos = Vector3.new(root.Position.X, root.Position.Y + Settings.RetreatHeight, root.Position.Z)
+		end
+		local distToHold = (RetreatHoldPos - root.Position).Magnitude
+		if distToHold > 1.5 then
+			-- Bay thẳng lên điểm 750m (không bị cản bởi tường trên trời)
+			MoveTowards(root, RetreatHoldPos, dt, nil, Settings.FlySpeed, false, false)
+			Status.Text = string.format("● ASCEND %.0f%% (%.0fm)", hpRatio * 100, distToHold)
+		else
+			-- Đứng yên tuyệt đối tại điểm cao 750m cho đến khi hồi máu >= ResumeHpRatio
+			root.CFrame = CFrame.new(RetreatHoldPos) * root.CFrame.Rotation
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			Status.Text = string.format("● HOLD 750m (%.0f%%)", hpRatio * 100)
+		end
+		Status.TextColor3 = COLORS.Amber
 		LastRootPos = root.Position
 		return
 	end
@@ -2364,9 +2487,26 @@ RunService.Heartbeat:Connect(function(dt)
 		-- Kích hoạt chế độ tìm cửa ra / quẹo path khi tốc độ < 40% hoặc bị chặn
 		if (slowTriggered or frontBlocked) and now >= EscapeUntilTime then
 			local indoor = IsEnclosedIndoor(root.Position, targetChar)
-			local exitGoal = indoor
-				and FindIndoorExitGoal(root.Position, targetRoot.Position, targetChar)
-				or (root.Position + (Vector3.new(moveDir.X, 0, moveDir.Z).Unit * Settings.DetourSearchRadius))
+			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+			if flatDir.Magnitude < 0.05 then flatDir = Vector3.new(0, 0, -1) end
+			flatDir = flatDir.Unit
+
+			local rightVec = flatDir:Cross(Vector3.new(0, 1, 0))
+			if rightVec.Magnitude < 0.05 then rightVec = Vector3.new(1, 0, 0) end
+			rightVec = rightVec.Unit
+
+			local evadeDir = ChooseBestEvadeDir(root.Position, flatDir, targetChar)
+			local exitGoal
+			if indoor then
+				exitGoal = FindIndoorExitGoal(root.Position, targetRoot.Position, targetChar)
+			else
+				-- Đặt điểm né SANG NGANG (không xuyên tường) và nhích nhẹ lên trên
+				exitGoal = root.Position
+					+ rightVec * (evadeDir * Settings.DetourSearchRadius * 0.65)
+					+ flatDir * 10
+					+ Vector3.new(0, 6, 0)
+			end
+
 			EscapeUntilTime = now + Settings.EscapeExitHoldTime
 			LastEscapePathTime = now
 			ComputeDetourPath(root.Position, exitGoal, targetChar, true)
@@ -2390,11 +2530,16 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 
 			if eGoal then
-				MoveTowards(root, eGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 1.12, true)
-				Status.Text = "● ESCAPE PATH"
-				Status.TextColor3 = COLORS.Amber
-				LastRootPos = root.Position
-				return
+				local escapeSpeed = math.min(Settings.ApproachSpeed * 0.75, 450)
+				local hitWall = MoveTowards(root, eGoal, dt, targetRoot.Position, escapeSpeed, true, targetChar)
+				if hitWall then
+					EscapeUntilTime = 0
+				else
+					Status.Text = "● ESCAPE PATH"
+					Status.TextColor3 = COLORS.Amber
+					LastRootPos = root.Position
+					return
+				end
 			end
 		end
 
@@ -2436,11 +2581,13 @@ RunService.Heartbeat:Connect(function(dt)
 					EvadeStartTime = now
 				end
 			else
+				-- Trượt ngang + tiến nhẹ (đã fix lỗi đẩy 389 studs vào tường)
 				local slideGoal = root.Position
-					+ rightVec * (LockedEvadeDir * Settings.SidestepDistance * 1.4)
-					+ flatDir * (Settings.ApproachSpeed * Settings.EvadeSlideSpeed * 0.45)
-					+ Vector3.new(0, 1.5, 0)
-				MoveTowards(root, slideGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 1.15, true)
+					+ rightVec * (LockedEvadeDir * Settings.SidestepDistance * 1.6)
+					+ flatDir * 6
+					+ Vector3.new(0, 2.5, 0)
+				local evadeSpeed = math.min(Settings.ApproachSpeed * Settings.EvadeSlideSpeed, 500)
+				MoveTowards(root, slideGoal, dt, targetRoot.Position, evadeSpeed, true, targetChar)
 				Status.Text = string.format("● EVADE %s", LockedEvadeDir > 0 and "RIGHT" or "LEFT")
 				Status.TextColor3 = COLORS.Amber
 				LastRootPos = root.Position
@@ -2448,7 +2595,10 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 
-		MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
+		local blockedMain = MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true, targetChar)
+		if blockedMain then
+			StallTimer = Settings.StallTriggerTime
+		end
 		Status.Text = "● PATH SMOOTH"
 		Status.TextColor3 = COLORS.Neon
 		LastRootPos = root.Position
