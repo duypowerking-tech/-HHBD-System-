@@ -101,6 +101,8 @@ local States = {
 	NoRender = false,
 	AFKRewards = false,
 	ESP = false,
+	StealthMode = false,
+	Effect = false,
 	DmgCounter = true,
 	KillCounter = true
 }
@@ -559,6 +561,7 @@ end
 -- ESP & AFK FUNCTIONS
 -- ==========================================
 local function RemoveESPForPlayer(p)
+	UnbindEffectWatcherForPlayer(p)
 	local data = ESPObjects[p]
 	if data then
 		if data.Highlight then data.Highlight:Destroy() end
@@ -773,6 +776,147 @@ local function SetNoRender(enabled)
 	end)
 end
 
+-- ==========================================
+-- STEALTH / IDENTITY PROTECTION (CLIENT-SIDE MAX)
+-- Lưu ý: LocalScript chỉ che/ẩn hiển thị phía máy bạn (quay clip/stream).
+-- Server và người chơi khác trong game không bị đồng bộ các thay đổi này.
+-- ==========================================
+local StarterGui = game:GetService("StarterGui")
+local StealthState = {
+	OriginalDisplayName = nil,
+	OriginalCharacterName = nil,
+	SavedPlayerListCore = nil,
+	SavedTransparency = {},
+	SavedGuis = {},
+	SavedTags = {},
+	NameCheckConn = nil
+}
+
+local function ApplyClientStealth(enabled)
+	local char = Player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+	if StealthState.NameCheckConn then
+		StealthState.NameCheckConn:Disconnect()
+		StealthState.NameCheckConn = nil
+	end
+
+	if not enabled then
+		-- Khôi phục PlayerList
+		pcall(function()
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, true)
+		end)
+		-- Khôi phục tên gốc
+		if hum and StealthState.OriginalDisplayName then
+			pcall(function()
+				hum.DisplayName = StealthState.OriginalDisplayName
+				hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
+				hum.NameDisplayDistance = 100
+				hum.HealthDisplayDistance = 100
+			end)
+		end
+		if char and StealthState.OriginalCharacterName then
+			pcall(function() char.Name = StealthState.OriginalCharacterName end)
+		end
+		-- Khôi phục độ trong suốt cục bộ
+		for part, val in pairs(StealthState.SavedTransparency) do
+			if part and part.Parent then
+				pcall(function() part.LocalTransparencyModifier = val end)
+			end
+		end
+		table.clear(StealthState.SavedTransparency)
+		-- Khôi phục BillboardGui / SurfaceGui gắn trên nhân vật
+		for gui, wasEnabled in pairs(StealthState.SavedGuis) do
+			if gui and gui.Parent then
+				pcall(function() gui.Enabled = wasEnabled end)
+			end
+		end
+		table.clear(StealthState.SavedGuis)
+		Status.Text = "● STEALTH OFF (RESTORED)"
+		Status.TextColor3 = COLORS.Gray
+		return
+	end
+
+	-- 1) Ẩn PlayerList trên màn hình để không lộ tên khi quay clip/stream
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+	end)
+
+	-- 2) Ẩn DisplayName & NameTag mặc định của Humanoid
+	if char and not StealthState.OriginalCharacterName then
+		StealthState.OriginalCharacterName = char.Name
+	end
+	if hum then
+		if not StealthState.OriginalDisplayName then
+			StealthState.OriginalDisplayName = hum.DisplayName
+		end
+		pcall(function()
+			hum.DisplayName = ""
+			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			hum.NameDisplayDistance = 0
+			hum.HealthDisplayDistance = 0
+		end)
+	end
+
+	-- 3) Ẩn toàn bộ BillboardGui/SurfaceGui (nametag/title tự tạo của game) trên nhân vật
+	if char then
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+				if StealthState.SavedGuis[obj] == nil then
+					StealthState.SavedGuis[obj] = obj.Enabled
+				end
+				pcall(function() obj.Enabled = false end)
+			elseif obj:IsA("BasePart") then
+				-- 4) Tàng hình cục bộ (LocalTransparencyModifier = 1)
+				if StealthState.SavedTransparency[obj] == nil then
+					StealthState.SavedTransparency[obj] = obj.LocalTransparencyModifier
+				end
+				pcall(function() obj.LocalTransparencyModifier = 1 end)
+			end
+		end
+
+		-- Che luôn các TextLabel trong PlayerGui hiển thị đúng tên thật của bạn
+		for _, guiObj in ipairs(PlayerGui:GetDescendants()) do
+			if guiObj:IsA("TextLabel") and guiObj.Text ~= "" and not guiObj:IsDescendantOf(ScreenGui) then
+				if string.find(guiObj.Text, Player.Name, 1, true)
+					or (Player.DisplayName ~= "" and string.find(guiObj.Text, Player.DisplayName, 1, true)) then
+					guiObj.Text = guiObj.Text:gsub(Player.Name, "•••")
+					if Player.DisplayName ~= "" then
+						guiObj.Text = guiObj.Text:gsub(Player.DisplayName, "•••")
+					end
+				end
+			end
+		end
+
+		-- Giữ ẩn liên tục nếu game tự tạo lại tag/part
+		StealthState.NameCheckConn = char.DescendantAdded:Connect(function(obj)
+			if not States.StealthMode then return end
+			if obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+				StealthState.SavedGuis[obj] = obj.Enabled
+				pcall(function() obj.Enabled = false end)
+			elseif obj:IsA("BasePart") then
+				StealthState.SavedTransparency[obj] = obj.LocalTransparencyModifier
+				pcall(function() obj.LocalTransparencyModifier = 1 end)
+			end
+		end)
+	end
+
+	Status.Text = "● STEALTH ON (CLIENT-SIDE)"
+	Status.TextColor3 = COLORS.Green
+end
+
+Player.CharacterAdded:Connect(function(newChar)
+	StealthState.OriginalCharacterName = newChar.Name
+	local hum = newChar:WaitForChild("Humanoid", 5)
+	if hum then
+		StealthState.OriginalDisplayName = hum.DisplayName
+	end
+	if States.StealthMode then
+		task.wait(0.4)
+		ApplyClientStealth(true)
+	end
+end)
+
 local function OnAFKRewardTick()
 	Status.Text = "● AFK REWARD TICK"
 	Status.TextColor3 = COLORS.Neon
@@ -814,6 +958,126 @@ local function RefreshAFKStatsUI()
 	else
 		StatRewardTimerVal.Text = "OFF"
 		StatRewardTimerVal.TextColor3 = COLORS.Gray
+	end
+end
+
+local EffectWatchConns = {}
+
+local function TriggerSlashEffect(targetPlayer, amount)
+	if not States.Effect then return end
+	local char = targetPlayer and targetPlayer.Character
+	if not char then return end
+	local anchor = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
+	if not anchor then return end
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "HHBD_Slash_Effect"
+	gui.Size = UDim2.fromOffset(220, 150)
+	gui.StudsOffset = Vector3.new(0, 0.4, 0)
+	gui.AlwaysOnTop = true
+	gui.Adornee = anchor
+	gui.Parent = anchor
+
+	-- Vệt chém xuyên qua kẻ địch
+	local slash = Instance.new("Frame")
+	slash.AnchorPoint = Vector2.new(0.5, 0.5)
+	slash.Position = UDim2.fromScale(0.1, 0.85)
+	slash.Size = UDim2.new(1.45, 0, 0, 14)
+	slash.Rotation = -38 + math.random(-14, 14)
+	slash.BackgroundColor3 = Color3.fromRGB(255, 45, 85)
+	slash.BorderSizePixel = 0
+	slash.Parent = gui
+	Instance.new("UICorner", slash).CornerRadius = UDim.new(1, 0)
+
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.5, COLORS.Neon),
+		ColorSequenceKeypoint.new(1, COLORS.NeonPink)
+	})
+	grad.Parent = slash
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = COLORS.White
+	stroke.Thickness = 1.6
+	stroke.Parent = slash
+
+	-- Số sát thương bay lên kèm nhát chém
+	local dmgLbl = Instance.new("TextLabel")
+	dmgLbl.Size = UDim2.new(1, 0, 0, 24)
+	dmgLbl.Position = UDim2.fromScale(0, 0.08)
+	dmgLbl.BackgroundTransparency = 1
+	dmgLbl.Text = string.format("⚔ -%.0f", amount or 0)
+	dmgLbl.TextColor3 = Color3.fromRGB(255, 85, 110)
+	dmgLbl.TextStrokeTransparency = 0.1
+	dmgLbl.TextSize = 15
+	dmgLbl.Font = Enum.Font.GothamBlack
+	dmgLbl.Parent = gui
+
+	-- Quét xuyên từ góc này sang góc kia
+	local anim = Tween(slash, {
+		Position = UDim2.fromScale(0.92, 0.18),
+		Size = UDim2.new(1.65, 0, 0, 2),
+		BackgroundTransparency = 1
+	}, 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	Tween(dmgLbl, {
+		Position = UDim2.fromScale(0, -0.18),
+		TextTransparency = 1,
+		TextStrokeTransparency = 1
+	}, 0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+	anim.Completed:Once(function()
+		if gui then gui:Destroy() end
+	end)
+	task.delay(0.6, function()
+		if gui and gui.Parent then gui:Destroy() end
+	end)
+end
+
+local function BindEffectWatcherForPlayer(p)
+	if p == Player or EffectWatchConns[p] then return end
+	local conns = {}
+
+	local function hookChar(char)
+		local hum = char:WaitForChild("Humanoid", 6)
+		if not hum then return end
+		local lastHp = hum.Health
+		table.insert(conns, hum.HealthChanged:Connect(function(newHp)
+			if newHp < lastHp - 0.01 then
+				TriggerSlashEffect(p, lastHp - newHp)
+			end
+			lastHp = newHp
+		end))
+	end
+
+	if p.Character then
+		task.spawn(hookChar, p.Character)
+	end
+	table.insert(conns, p.CharacterAdded:Connect(function(char)
+		task.spawn(hookChar, char)
+	end))
+	EffectWatchConns[p] = conns
+end
+
+local function UnbindEffectWatcherForPlayer(p)
+	local conns = EffectWatchConns[p]
+	if conns then
+		for _, c in ipairs(conns) do
+			pcall(function() c:Disconnect() end)
+		end
+		EffectWatchConns[p] = nil
+	end
+end
+
+local function SetEffectEnabled(enabled)
+	if enabled then
+		for _, p in ipairs(Players:GetPlayers()) do
+			BindEffectWatcherForPlayer(p)
+		end
+	else
+		for p in pairs(EffectWatchConns) do
+			UnbindEffectWatcherForPlayer(p)
+		end
 	end
 end
 
@@ -1454,6 +1718,10 @@ CreateButton("ESP", "ESP", false, true, function(isOn)
 	end
 end)
 
+CreateButton("STEALTH MODE", "StealthMode", false, true, function(isOn)
+	ApplyClientStealth(isOn)
+end)
+
 CreateButton("DMG 3S", "DmgCounter", true, true, function(isOn)
 	if not isOn then
 		Stats.DmgCombo = 0
@@ -1461,6 +1729,10 @@ CreateButton("DMG 3S", "DmgCounter", true, true, function(isOn)
 end)
 
 CreateButton("KILLS", "KillCounter", true, true)
+
+CreateButton("EFFECT", "Effect", false, true, function(isOn)
+	SetEffectEnabled(isOn)
+end)
 
 local StatsCard = Instance.new("Frame")
 StatsCard.Size = UDim2.new(1, -4, 0, 22)
@@ -2035,7 +2307,9 @@ local function SetTarget(newTarget)
 		local lastHp = hum.Health
 		TargetHealthConn = hum.HealthChanged:Connect(function(newHp)
 			if newHp < lastHp - 0.01 then
-				RegisterDamageDealt(lastHp - newHp)
+				local dmg = lastHp - newHp
+				RegisterDamageDealt(dmg)
+				TriggerSlashEffect(newTarget, dmg)
 			end
 			lastHp = newHp
 
@@ -2195,7 +2469,12 @@ ClearPinBtn.Activated:Connect(function()
 end)
 
 SearchBox:GetPropertyChangedSignal("Text"):Connect(RebuildPlayerPicker)
-Players.PlayerAdded:Connect(RebuildPlayerPicker)
+Players.PlayerAdded:Connect(function(p)
+	RebuildPlayerPicker()
+	if States.Effect then
+		BindEffectWatcherForPlayer(p)
+	end
+end)
 Players.PlayerRemoving:Connect(function(p)
 	RemoveESPForPlayer(p)
 	if ManualTargetUserId == p.UserId then
