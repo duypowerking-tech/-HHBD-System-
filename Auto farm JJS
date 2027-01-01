@@ -1,4 +1,4 @@
--- LocalScript: StarterPlayerScripts/NyrisFullHub_Expanded
+-- LocalScript: StarterPlayerScripts/NyrisHub_CompactFull
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -9,19 +9,20 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 -- =====================================================================
--- 1. CẤU HÌNH & BỘ QUẢN LÝ KẾT NỐI (SAFE LIFECYCLE)
+-- 1. CẤU HÌNH & TRẠNG THÁI
 -- =====================================================================
 local Config = {
 	SourceId = "Jujutsu-Shenanigans-Nyris-245883",
 	ToggleKey = Enum.KeyCode.RightShift,
-	SurvivalTriggerHp = 0.35,      -- Dưới 35% HP bắt đầu bay né
-	SurvivalResumeHp = 0.65,       -- Trên 65% HP có thể hạ xuống
-	SurvivalAltitude = 750,        -- Độ cao giữ vị trí (studs)
-	SurvivalLerpSpeed = 6.5,       -- Tốc độ bay mượt
-	StaleTargetTimeout = 20,       -- 20s không gây sát thương -> đổi mục tiêu
-	IgnoreTargetDuration = 45,     -- Bỏ qua tạm thời 45s
-	MaxActiveSlashEffects = 24,    -- Giới hạn chống lag
-	EspRefreshInterval = 0.35,     -- Chu kỳ cập nhật Billboard ESP
+	SurvivalTriggerHp = 0.35,
+	SurvivalResumeHp = 0.65,
+	SurvivalAltitude = 750,
+	SurvivalLerpSpeed = 6.5,
+	StaleTargetTimeout = 20,
+	IgnoreTargetDuration = 45,
+	MaxActiveSlashEffects = 24,
+	EspRefreshInterval = 0.4,
+	BaseSize = Vector2.new(430, 390), -- Vừa màn hình, dễ thấy hết nút
 }
 
 local State = {
@@ -35,43 +36,25 @@ local State = {
 	IntelligentMode = true,
 	CurrentTarget = nil,
 	LastDamageTime = os.clock(),
-	IgnoredTargets = {},           -- [Player] = expireClock
+	IgnoredTargets = {},
 	ActiveSlashCount = 0,
 	Collapsed = false,
-	ActiveTab = "Main",
 	HubVisible = true,
 }
 
-local ConnectionManager = {
-	Connections = {},
-}
-
-function ConnectionManager:Track(name: string, conn: RBXScriptConnection)
-	if self.Connections[name] then
-		self.Connections[name]:Disconnect()
-	end
-	self.Connections[name] = conn
+local Connections = {}
+local function trackConn(key: string, conn: RBXScriptConnection)
+	if Connections[key] then Connections[key]:Disconnect() end
+	Connections[key] = conn
 	return conn
-end
-
-function ConnectionManager:DisconnectAll()
-	for key, conn in pairs(self.Connections) do
-		if typeof(conn) == "RBXScriptConnection" then
-			conn:Disconnect()
-		end
-		self.Connections[key] = nil
-	end
 end
 
 -- =====================================================================
 -- 2. BRIDGE NỘI BỘ (KHÔNG LOADSTRING / KHÔNG HTTP)
 -- =====================================================================
 local NyrisBridge = {}
-
 function NyrisBridge:Load()
-	if State.NyrisLoaded then
-		return true
-	end
+	if State.NyrisLoaded then return true end
 	local modObj = ReplicatedStorage:FindFirstChild("NyrisModule")
 	if modObj and modObj:IsA("ModuleScript") then
 		local ok, mod = pcall(require, modObj)
@@ -85,251 +68,120 @@ end
 
 function NyrisBridge:SetEnabled(enabled: boolean)
 	State.NyrisEnabled = enabled
-	if enabled then
-		self:Load()
-	end
+	if enabled then self:Load() end
 end
 
 -- =====================================================================
--- 3. DỌN GUI CŨ & TẠO ROOT GUI
+-- 3. GUI GỌN, RÕ, TỰ SCALE THEO MÀN HÌNH
 -- =====================================================================
-if playerGui:FindFirstChild("NyrisExpandedHubGui") then
-	playerGui.NyrisExpandedHubGui:Destroy()
+if playerGui:FindFirstChild("NyrisCompactHubGui") then
+	playerGui.NyrisCompactHubGui:Destroy()
 end
 
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "NyrisExpandedHubGui"
+screenGui.Name = "NyrisCompactHubGui"
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.IgnoreGuiInset = true
+screenGui.IgnoreGuiInset = false
 screenGui.Parent = playerGui
 
-local toastHolder = Instance.new("Frame")
-toastHolder.Name = "ToastHolder"
-toastHolder.Size = UDim2.fromOffset(340, 220)
-toastHolder.Position = UDim2.new(1, -360, 1, -240)
-toastHolder.BackgroundTransparency = 1
-toastHolder.Parent = screenGui
-
-local toastLayout = Instance.new("UIListLayout")
-toastLayout.Padding = UDim.new(0, 8)
-toastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
-toastLayout.Parent = toastHolder
-
-local function pushToast(title: string, message: string, accent: Color3?)
-	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 62)
-	card.BackgroundColor3 = Color3.fromRGB(20, 22, 36)
-	card.BorderSizePixel = 0
-	card.Parent = toastHolder
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = accent or Color3.fromRGB(130, 95, 255)
-	stroke.Thickness = 1.5
-	stroke.Parent = card
-
-	local tLbl = Instance.new("TextLabel")
-	tLbl.Size = UDim2.new(1, -20, 0, 22)
-	tLbl.Position = UDim2.fromOffset(12, 8)
-	tLbl.BackgroundTransparency = 1
-	tLbl.Text = title
-	tLbl.TextColor3 = Color3.fromRGB(245, 247, 255)
-	tLbl.TextXAlignment = Enum.TextXAlignment.Left
-	tLbl.Font = Enum.Font.GothamBold
-	tLbl.TextSize = 14
-	tLbl.Parent = card
-
-	local mLbl = Instance.new("TextLabel")
-	mLbl.Size = UDim2.new(1, -20, 0, 20)
-	mLbl.Position = UDim2.fromOffset(12, 32)
-	mLbl.BackgroundTransparency = 1
-	mLbl.Text = message
-	mLbl.TextColor3 = Color3.fromRGB(175, 186, 225)
-	mLbl.TextXAlignment = Enum.TextXAlignment.Left
-	mLbl.Font = Enum.Font.Gotham
-	mLbl.TextSize = 12
-	mLbl.Parent = card
-
-	task.delay(3.2, function()
-		if card and card.Parent then
-			local tw = TweenService:Create(card, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
-			tw:Play()
-			tw.Completed:Wait()
-			card:Destroy()
-		end
-	end)
-end
-
--- =====================================================================
--- 4. LOADING SCREEN NGẮN KHI KHỞI ĐỘNG
--- =====================================================================
-local loaderFrame = Instance.new("Frame")
-loaderFrame.Size = UDim2.fromOffset(420, 150)
-loaderFrame.Position = UDim2.new(0.5, -210, 0.5, -75)
-loaderFrame.BackgroundColor3 = Color3.fromRGB(16, 18, 30)
-loaderFrame.BorderSizePixel = 0
-loaderFrame.Parent = screenGui
-Instance.new("UICorner", loaderFrame).CornerRadius = UDim.new(0, 16)
-
-local loaderStroke = Instance.new("UIStroke")
-loaderStroke.Color = Color3.fromRGB(130, 95, 255)
-loaderStroke.Thickness = 2
-loaderStroke.Parent = loaderFrame
-
-local loaderTitle = Instance.new("TextLabel")
-loaderTitle.Size = UDim2.new(1, -32, 0, 36)
-loaderTitle.Position = UDim2.fromOffset(16, 20)
-loaderTitle.BackgroundTransparency = 1
-loaderTitle.Text = "NYRIS EXPANDED HUB"
-loaderTitle.TextColor3 = Color3.fromRGB(245, 247, 255)
-loaderTitle.Font = Enum.Font.GothamBold
-loaderTitle.TextSize = 22
-loaderTitle.Parent = loaderFrame
-
-local loaderBarBg = Instance.new("Frame")
-loaderBarBg.Size = UDim2.new(1, -40, 0, 18)
-loaderBarBg.Position = UDim2.fromOffset(20, 76)
-loaderBarBg.BackgroundColor3 = Color3.fromRGB(32, 36, 56)
-loaderBarBg.BorderSizePixel = 0
-loaderBarBg.Parent = loaderFrame
-Instance.new("UICorner", loaderBarBg).CornerRadius = UDim.new(1, 0)
-
-local loaderBarFill = Instance.new("Frame")
-loaderBarFill.Size = UDim2.fromScale(0, 1)
-loaderBarFill.BackgroundColor3 = Color3.fromRGB(120, 90, 255)
-loaderBarFill.BorderSizePixel = 0
-loaderBarFill.Parent = loaderBarBg
-Instance.new("UICorner", loaderBarFill).CornerRadius = UDim.new(1, 0)
-
-local loaderStatus = Instance.new("TextLabel")
-loaderStatus.Size = UDim2.new(1, -40, 0, 22)
-loaderStatus.Position = UDim2.fromOffset(20, 104)
-loaderStatus.BackgroundTransparency = 1
-loaderStatus.Text = "Đang khởi tạo giao diện & module nội bộ..."
-loaderStatus.TextColor3 = Color3.fromRGB(170, 180, 220)
-loaderStatus.Font = Enum.Font.Gotham
-loaderStatus.TextSize = 13
-loaderStatus.Parent = loaderFrame
-
--- =====================================================================
--- 5. PANEL CHÍNH (TO, ĐẸP, SIDEBAR + TABS + GRADIENT CHẠY)
--- =====================================================================
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.fromOffset(700, 470)
-mainFrame.Position = UDim2.new(0.5, -350, 0.5, -235)
-mainFrame.BackgroundColor3 = Color3.fromRGB(15, 17, 29)
+mainFrame.Size = UDim2.fromOffset(Config.BaseSize.X, Config.BaseSize.Y)
+mainFrame.Position = UDim2.new(0.5, -Config.BaseSize.X / 2, 0.5, -Config.BaseSize.Y / 2)
+mainFrame.BackgroundColor3 = Color3.fromRGB(16, 18, 30)
 mainFrame.BorderSizePixel = 0
-mainFrame.Visible = false
 mainFrame.Active = true
 mainFrame.Draggable = true
 mainFrame.Parent = screenGui
-Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 20)
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 16)
 
-local mainGradient = Instance.new("UIGradient")
-mainGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 27, 46)),
-	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(15, 17, 29)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 11, 20)),
-})
-mainGradient.Rotation = 130
-mainGradient.Parent = mainFrame
+local uiScale = Instance.new("UIScale")
+uiScale.Parent = mainFrame
 
-local borderStroke = Instance.new("UIStroke")
-borderStroke.Thickness = 2.2
-borderStroke.Transparency = 0.15
-borderStroke.Parent = mainFrame
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 2
+stroke.Transparency = 0.2
+stroke.Parent = mainFrame
 
-local borderGrad = Instance.new("UIGradient")
-borderGrad.Color = ColorSequence.new({
+local strokeGrad = Instance.new("UIGradient")
+strokeGrad.Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(130, 95, 255)),
-	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 210, 185)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 215, 185)),
 	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 95, 145)),
 })
-borderGrad.Parent = borderStroke
+strokeGrad.Parent = stroke
+
+local bgGrad = Instance.new("UIGradient")
+bgGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(25, 28, 46)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(11, 12, 21)),
+})
+bgGrad.Rotation = 135
+bgGrad.Parent = mainFrame
 
 -- Header
 local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 74)
-header.BackgroundColor3 = Color3.fromRGB(24, 27, 44)
+header.Size = UDim2.new(1, 0, 0, 56)
+header.BackgroundColor3 = Color3.fromRGB(26, 29, 48)
 header.BorderSizePixel = 0
 header.Parent = mainFrame
-Instance.new("UICorner", header).CornerRadius = UDim.new(0, 20)
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 16)
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -220, 0, 32)
-titleLbl.Position = UDim2.fromOffset(24, 12)
+titleLbl.Size = UDim2.new(1, -110, 0, 24)
+titleLbl.Position = UDim2.fromOffset(16, 8)
 titleLbl.BackgroundTransparency = 1
-titleLbl.Text = "JJS | NYRIS EXPANDED HUB"
-titleLbl.TextColor3 = Color3.fromRGB(246, 248, 255)
+titleLbl.Text = "NYRIS HUB (COMPACT)"
+titleLbl.TextColor3 = Color3.fromRGB(245, 247, 255)
 titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.Font = Enum.Font.GothamBlack
-titleLbl.TextSize = 22
+titleLbl.TextSize = 17
 titleLbl.Parent = header
 
 local subLbl = Instance.new("TextLabel")
-subLbl.Size = UDim2.new(1, -220, 0, 20)
-subLbl.Position = UDim2.fromOffset(24, 44)
+subLbl.Size = UDim2.new(1, -110, 0, 16)
+subLbl.Position = UDim2.fromOffset(16, 32)
 subLbl.BackgroundTransparency = 1
-subLbl.Text = "Local Bridge • Sidebar UI • RightShift Toggle"
+subLbl.Text = "Local Bridge • RightShift ẩn/hiện"
 subLbl.TextColor3 = Color3.fromRGB(155, 168, 218)
 subLbl.TextXAlignment = Enum.TextXAlignment.Left
 subLbl.Font = Enum.Font.Gotham
-subLbl.TextSize = 12
+subLbl.TextSize = 11
 subLbl.Parent = header
 
 local collapseBtn = Instance.new("TextButton")
-collapseBtn.Size = UDim2.fromOffset(92, 40)
-collapseBtn.Position = UDim2.new(1, -112, 0.5, -20)
-collapseBtn.BackgroundColor3 = Color3.fromRGB(54, 59, 94)
+collapseBtn.Size = UDim2.fromOffset(78, 34)
+collapseBtn.Position = UDim2.new(1, -92, 0.5, -17)
+collapseBtn.BackgroundColor3 = Color3.fromRGB(56, 61, 98)
 collapseBtn.Text = "Thu gọn"
 collapseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 collapseBtn.Font = Enum.Font.GothamBold
-collapseBtn.TextSize = 14
+collapseBtn.TextSize = 12
 collapseBtn.Parent = header
-Instance.new("UICorner", collapseBtn).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", collapseBtn).CornerRadius = UDim.new(0, 9)
 
--- Sidebar
-local sidebar = Instance.new("Frame")
-sidebar.Size = UDim2.fromOffset(180, 366)
-sidebar.Position = UDim2.fromOffset(16, 88)
-sidebar.BackgroundColor3 = Color3.fromRGB(20, 23, 38)
-sidebar.BorderSizePixel = 0
-sidebar.Parent = mainFrame
-Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 14)
+-- Body
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, -24, 1, -68)
+body.Position = UDim2.fromOffset(12, 62)
+body.BackgroundTransparency = 1
+body.Parent = mainFrame
 
-local sideLayout = Instance.new("UIListLayout")
-sideLayout.Padding = UDim.new(0, 8)
-sideLayout.Parent = sidebar
-
-local sidePad = Instance.new("UIPadding")
-sidePad.PaddingTop = UDim.new(0, 12)
-sidePad.PaddingLeft = UDim.new(0, 10)
-sidePad.PaddingRight = UDim.new(0, 10)
-sidePad.Parent = sidebar
-
--- Content Area
-local contentArea = Instance.new("Frame")
-contentArea.Size = UDim2.new(1, -220, 1, -104)
-contentArea.Position = UDim2.fromOffset(208, 88)
-contentArea.BackgroundTransparency = 1
-contentArea.Parent = mainFrame
-
--- Thanh HP chung phía trên Content
-local hpCard = Instance.new("Frame")
-hpCard.Size = UDim2.new(1, 0, 0, 44)
-hpCard.BackgroundColor3 = Color3.fromRGB(26, 29, 46)
-hpCard.BorderSizePixel = 0
-hpCard.Parent = contentArea
-Instance.new("UICorner", hpCard).CornerRadius = UDim.new(0, 12)
+-- HP bar
+local hpBg = Instance.new("Frame")
+hpBg.Size = UDim2.new(1, 0, 0, 30)
+hpBg.BackgroundColor3 = Color3.fromRGB(30, 34, 52)
+hpBg.BorderSizePixel = 0
+hpBg.Parent = body
+Instance.new("UICorner", hpBg).CornerRadius = UDim.new(0, 9)
 
 local hpFill = Instance.new("Frame")
 hpFill.Size = UDim2.fromScale(1, 1)
 hpFill.BackgroundColor3 = Color3.fromRGB(65, 220, 140)
 hpFill.BorderSizePixel = 0
-hpFill.Parent = hpCard
-Instance.new("UICorner", hpFill).CornerRadius = UDim.new(0, 12)
+hpFill.Parent = hpBg
+Instance.new("UICorner", hpFill).CornerRadius = UDim.new(0, 9)
 
 local hpText = Instance.new("TextLabel")
 hpText.Size = UDim2.fromScale(1, 1)
@@ -337,163 +189,104 @@ hpText.BackgroundTransparency = 1
 hpText.Text = "HP: 100 / 100 (100%)"
 hpText.TextColor3 = Color3.fromRGB(12, 14, 20)
 hpText.Font = Enum.Font.GothamBold
-hpText.TextSize = 15
-hpText.Parent = hpCard
+hpText.TextSize = 13
+hpText.Parent = hpBg
 
--- Các trang Tab
-local pages = {}
-local tabButtons = {}
+-- Danh sách tính năng cuộn được (thấy hết mọi chức năng)
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, 0, 1, -76)
+scroll.Position = UDim2.fromOffset(0, 36)
+scroll.BackgroundTransparency = 1
+scroll.ScrollBarThickness = 4
+scroll.CanvasSize = UDim2.fromOffset(0, 0)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.Parent = body
 
-local function createPage(name: string)
-	local page = Instance.new("ScrollingFrame")
-	page.Name = name .. "Page"
-	page.Size = UDim2.new(1, 0, 1, -106)
-	page.Position = UDim2.fromOffset(0, 54)
-	page.BackgroundTransparency = 1
-	page.ScrollBarThickness = 5
-	page.CanvasSize = UDim2.fromOffset(0, 0)
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	page.Visible = (name == State.ActiveTab)
-	page.Parent = contentArea
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 7)
+listLayout.Parent = scroll
 
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 10)
-	layout.Parent = page
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Size = UDim2.new(1, 0, 0, 32)
+statusLbl.Position = UDim2.new(0, 0, 1, -32)
+statusLbl.BackgroundColor3 = Color3.fromRGB(22, 25, 39)
+statusLbl.Text = "Trạng thái: Sẵn sàng"
+statusLbl.TextColor3 = Color3.fromRGB(190, 202, 240)
+statusLbl.Font = Enum.Font.GothamMedium
+statusLbl.TextSize = 12
+statusLbl.Parent = body
+Instance.new("UICorner", statusLbl).CornerRadius = UDim.new(0, 8)
 
-	pages[name] = page
-	return page
+local function setStatus(msg: string)
+	statusLbl.Text = "Trạng thái: " .. msg
 end
 
-local mainPage = createPage("Main")
-local survivalPage = createPage("Survival")
-local visualPage = createPage("Visual")
-local effectsPage = createPage("Effects")
-local configPage = createPage("Config")
-
-local function switchTab(name: string)
-	State.ActiveTab = name
-	for k, page in pairs(pages) do
-		page.Visible = (k == name)
-	end
-	for k, btn in pairs(tabButtons) do
-		local active = (k == name)
-		TweenService:Create(btn, TweenInfo.new(0.16), {
-			BackgroundColor3 = active and Color3.fromRGB(115, 85, 255) or Color3.fromRGB(30, 34, 54),
-		}):Play()
-	end
-end
-
-local function addTabButton(name: string, label: string)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 44)
-	btn.BackgroundColor3 = (name == State.ActiveTab) and Color3.fromRGB(115, 85, 255) or Color3.fromRGB(30, 34, 54)
-	btn.Text = label
-	btn.TextColor3 = Color3.fromRGB(240, 243, 255)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 14
-	btn.Parent = sidebar
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 11)
-	btn.MouseButton1Click:Connect(function()
-		switchTab(name)
-	end)
-	tabButtons[name] = btn
-end
-
-addTabButton("Main", "Tổng quan")
-addTabButton("Survival", "Auto Survival")
-addTabButton("Visual", "ESP / Visual")
-addTabButton("Effects", "Slash & AI")
-addTabButton("Config", "Thông số")
-
--- Footer trạng thái
-local footerBar = Instance.new("TextLabel")
-footerBar.Size = UDim2.new(1, 0, 0, 42)
-footerBar.Position = UDim2.new(0, 0, 1, -42)
-footerBar.BackgroundColor3 = Color3.fromRGB(21, 24, 38)
-footerBar.Text = "Trạng thái: Sẵn sàng"
-footerBar.TextColor3 = Color3.fromRGB(185, 198, 238)
-footerBar.Font = Enum.Font.GothamMedium
-footerBar.TextSize = 13
-footerBar.Parent = contentArea
-Instance.new("UICorner", footerBar).CornerRadius = UDim.new(0, 11)
-
-local function setStatus(text: string)
-	footerBar.Text = "Trạng thái: " .. text
-end
-
--- Helper tạo Toggle Row lớn + hover
-local function addToggleRow(parent: Instance, title: string, desc: string, initial: boolean, accent: Color3, callback: (boolean) -> ())
+local function addToggle(title: string, desc: string, initial: boolean, accent: Color3, cb: (boolean) -> ())
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -8, 0, 68)
+	row.Size = UDim2.new(1, -6, 0, 52)
 	row.BackgroundColor3 = Color3.fromRGB(26, 29, 46)
 	row.BorderSizePixel = 0
-	row.Parent = parent
-	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 13)
+	row.Parent = scroll
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
 
-	local tLbl = Instance.new("TextLabel")
-	tLbl.Size = UDim2.new(1, -140, 0, 26)
-	tLbl.Position = UDim2.fromOffset(16, 10)
-	tLbl.BackgroundTransparency = 1
-	tLbl.Text = title
-	tLbl.TextColor3 = Color3.fromRGB(245, 247, 255)
-	tLbl.TextXAlignment = Enum.TextXAlignment.Left
-	tLbl.Font = Enum.Font.GothamBold
-	tLbl.TextSize = 16
-	tLbl.Parent = row
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.new(1, -96, 0, 20)
+	t.Position = UDim2.fromOffset(12, 6)
+	t.BackgroundTransparency = 1
+	t.Text = title
+	t.TextColor3 = Color3.fromRGB(245, 247, 255)
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Font = Enum.Font.GothamBold
+	t.TextSize = 14
+	t.Parent = row
 
-	local dLbl = Instance.new("TextLabel")
-	dLbl.Size = UDim2.new(1, -140, 0, 20)
-	dLbl.Position = UDim2.fromOffset(16, 36)
-	dLbl.BackgroundTransparency = 1
-	dLbl.Text = desc
-	dLbl.TextColor3 = Color3.fromRGB(155, 168, 212)
-	dLbl.TextXAlignment = Enum.TextXAlignment.Left
-	dLbl.Font = Enum.Font.Gotham
-	dLbl.TextSize = 12
-	dLbl.Parent = row
+	local d = Instance.new("TextLabel")
+	d.Size = UDim2.new(1, -96, 0, 16)
+	d.Position = UDim2.fromOffset(12, 28)
+	d.BackgroundTransparency = 1
+	d.Text = desc
+	d.TextColor3 = Color3.fromRGB(155, 168, 212)
+	d.TextXAlignment = Enum.TextXAlignment.Left
+	d.Font = Enum.Font.Gotham
+	d.TextSize = 11
+	d.Parent = row
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(104, 42)
-	btn.Position = UDim2.new(1, -120, 0.5, -21)
-	btn.BackgroundColor3 = initial and accent or Color3.fromRGB(45, 50, 76)
+	btn.Size = UDim2.fromOffset(74, 34)
+	btn.Position = UDim2.new(1, -84, 0.5, -17)
+	btn.BackgroundColor3 = initial and accent or Color3.fromRGB(46, 51, 78)
 	btn.Text = initial and "ON" or "OFF"
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 15
+	btn.TextSize = 13
 	btn.Parent = row
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 11)
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
 	local active = initial
 	btn.MouseButton1Click:Connect(function()
 		active = not active
 		btn.Text = active and "ON" or "OFF"
-		TweenService:Create(btn, TweenInfo.new(0.16), {
-			BackgroundColor3 = active and accent or Color3.fromRGB(45, 50, 76),
+		TweenService:Create(btn, TweenInfo.new(0.15), {
+			BackgroundColor3 = active and accent or Color3.fromRGB(46, 51, 78),
 		}):Play()
-		callback(active)
+		cb(active)
 	end)
 end
 
 -- =====================================================================
--- 6. HỆ THỐNG ESP NÂNG CẤP (HIGHLIGHT + BILLBOARD)
+-- 4. ESP, SLASH EFFECT & INTELLIGENT AI
 -- =====================================================================
-local espHighlights = Instance.new("Folder")
-espHighlights.Name = "EspHighlights"
-espHighlights.Parent = screenGui
-
-local espBillboards = Instance.new("Folder")
-espBillboards.Name = "EspBillboards"
-espBillboards.Parent = screenGui
+local espFolder = Instance.new("Folder")
+espFolder.Name = "NyrisEspFolder"
+espFolder.Parent = screenGui
 
 local function clearEsp()
-	for _, c in ipairs(espHighlights:GetChildren()) do c:Destroy() end
-	for _, c in ipairs(espBillboards:GetChildren()) do c:Destroy() end
+	for _, c in ipairs(espFolder:GetChildren()) do c:Destroy() end
 end
 
 local function rebuildEsp()
 	clearEsp()
 	if not State.EspEnabled then return end
-
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= player and plr.Character then
@@ -506,87 +299,73 @@ local function rebuildEsp()
 			hl.FillColor = Color3.fromRGB(130, 95, 255)
 			hl.OutlineColor = Color3.fromRGB(0, 225, 195)
 			hl.FillTransparency = 0.68
-			hl.OutlineTransparency = 0.08
-			hl.Parent = espHighlights
+			hl.Parent = espFolder
 
 			if hrp then
 				local bb = Instance.new("BillboardGui")
-				bb.Size = UDim2.fromOffset(170, 44)
-				bb.StudsOffset = Vector3.new(0, 3.6, 0)
+				bb.Size = UDim2.fromOffset(150, 32)
+				bb.StudsOffset = Vector3.new(0, 3.3, 0)
 				bb.AlwaysOnTop = true
 				bb.Adornee = hrp
-				bb.Parent = espBillboards
+				bb.Parent = espFolder
 
 				local dist = myRoot and math.floor((myRoot.Position - hrp.Position).Magnitude) or 0
 				local hp = hum and math.ceil(hum.Health) or 0
-
 				local lbl = Instance.new("TextLabel")
 				lbl.Size = UDim2.fromScale(1, 1)
 				lbl.BackgroundColor3 = Color3.fromRGB(16, 18, 30)
 				lbl.BackgroundTransparency = 0.25
-				lbl.Text = string.format("%s | HP %d | %dm", plr.DisplayName, hp, dist)
+				lbl.Text = string.format("%s | %d HP | %dm", plr.DisplayName, hp, dist)
 				lbl.TextColor3 = Color3.fromRGB(240, 245, 255)
 				lbl.Font = Enum.Font.GothamBold
-				lbl.TextSize = 12
+				lbl.TextSize = 11
 				lbl.Parent = bb
-				Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
+				Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
 			end
 		end
 	end
 end
 
--- =====================================================================
--- 7. SLASH EFFECT ĐA LỚP (CÓ GIỚI HẠN CHỐNG LAG)
--- =====================================================================
 local function spawnSlashEffect(targetChar: Model, hpRatio: number)
-	if not State.SlashEnabled then return end
-	if State.ActiveSlashCount >= Config.MaxActiveSlashEffects then return end
+	if not State.SlashEnabled or State.ActiveSlashCount >= Config.MaxActiveSlashEffects then return end
 	local hrp = targetChar:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
 
 	State.ActiveSlashCount += 1
-
 	local bb = Instance.new("BillboardGui")
-	bb.Size = UDim2.fromOffset(220, 90)
-	bb.StudsOffset = Vector3.new(0, 1.4, 0)
+	bb.Size = UDim2.fromOffset(190, 75)
+	bb.StudsOffset = Vector3.new(0, 1.3, 0)
 	bb.AlwaysOnTop = true
 	bb.Adornee = hrp
 	bb.Parent = screenGui
 
 	local color = (hpRatio < 0.35) and Color3.fromRGB(255, 70, 105) or Color3.fromRGB(120, 220, 255)
-	for i = 1, 2 do
-		local line = Instance.new("Frame")
-		line.Size = UDim2.new(1.25, 0, 0, 11 - (i * 3))
-		line.Position = UDim2.fromScale(0.5, 0.5)
-		line.AnchorPoint = Vector2.new(0.5, 0.5)
-		line.Rotation = math.random(-45, 45)
-		line.BackgroundColor3 = color
-		line.BorderSizePixel = 0
-		line.Parent = bb
-		Instance.new("UICorner", line).CornerRadius = UDim.new(1, 0)
+	local line = Instance.new("Frame")
+	line.Size = UDim2.new(1.2, 0, 0, 9)
+	line.Position = UDim2.fromScale(0.5, 0.5)
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.Rotation = math.random(-45, 45)
+	line.BackgroundColor3 = color
+	line.BorderSizePixel = 0
+	line.Parent = bb
+	Instance.new("UICorner", line).CornerRadius = UDim.new(1, 0)
 
-		TweenService:Create(line, TweenInfo.new(0.24), {
-			Size = UDim2.new(0, 0, 0, 2),
-			BackgroundTransparency = 1,
-		}):Play()
-	end
+	TweenService:Create(line, TweenInfo.new(0.22), {
+		Size = UDim2.new(0, 0, 0, 2),
+		BackgroundTransparency = 1,
+	}):Play()
 
-	task.delay(0.28, function()
+	task.delay(0.26, function()
 		if bb then bb:Destroy() end
 		State.ActiveSlashCount = math.max(0, State.ActiveSlashCount - 1)
 	end)
 end
 
--- =====================================================================
--- 8. INTELLIGENT TARGET TRACKER (20S STALE / 45S IGNORE)
--- =====================================================================
 local function pickNextTarget()
 	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if not myRoot then return nil end
-
 	local now = os.clock()
 	local best, bestDist = nil, math.huge
-
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= player and plr.Character then
 			local exp = State.IgnoredTargets[plr]
@@ -616,9 +395,7 @@ local function hookPlayerHealth(plr: Player)
 			if newHp < prev then
 				local ratio = (hum.MaxHealth > 0) and (newHp / hum.MaxHealth) or 1
 				spawnSlashEffect(char, ratio)
-				if State.CurrentTarget == plr then
-					State.LastDamageTime = os.clock()
-				end
+				if State.CurrentTarget == plr then State.LastDamageTime = os.clock() end
 			end
 			prev = newHp
 		end)
@@ -627,77 +404,52 @@ local function hookPlayerHealth(plr: Player)
 	plr.CharacterAdded:Connect(bindChar)
 end
 
-for _, plr in ipairs(Players:GetPlayers()) do
-	hookPlayerHealth(plr)
-end
+for _, plr in ipairs(Players:GetPlayers()) do hookPlayerHealth(plr) end
 Players.PlayerAdded:Connect(hookPlayerHealth)
 
 -- =====================================================================
--- 9. ĐĂNG KÝ NỘI DUNG CÁC TAB
+-- 5. ĐĂNG KÝ CÁC NÚT TÍNH NĂNG
 -- =====================================================================
-addToggleRow(mainPage, "Nyris Module Bridge", "Kích hoạt module cục bộ (không dùng HttpGet)", false, Color3.fromRGB(115, 85, 255), function(on)
+addToggle("Nyris Module Bridge", "Gọi module cục bộ (không HttpGet)", false, Color3.fromRGB(115, 85, 255), function(on)
 	NyrisBridge:SetEnabled(on)
 	setStatus(on and "Đã bật Nyris Module" or "Đã tắt Nyris Module")
-	pushToast("Nyris Bridge", on and "Module nội bộ đã sẵn sàng." or "Đã tắt module.", Color3.fromRGB(115, 85, 255))
 end)
 
-addToggleRow(survivalPage, "Auto Survival (750m)", "HP < 35% bay lên 750m giữ vị trí; > 65% hạ xuống", false, Color3.fromRGB(0, 190, 165), function(on)
+addToggle("Auto Survival (750m)", "<35% HP bay 750m; >65% hạ xuống", false, Color3.fromRGB(0, 190, 165), function(on)
 	State.AutoSurvival = on
-	if not on then
-		State.SurvivalHovering = false
-		State.HoverAnchor = nil
-	end
-	setStatus(on and "Auto Survival đang giám sát HP" or "Đã tắt Auto Survival")
+	if not on then State.SurvivalHovering = false; State.HoverAnchor = nil end
+	setStatus(on and "Auto Survival đang chạy" or "Đã tắt Auto Survival")
 end)
 
-addToggleRow(visualPage, "ESP Highlight + Info", "Viền phát sáng, tên, HP và khoảng cách", false, Color3.fromRGB(235, 130, 50), function(on)
+addToggle("ESP Highlight + Info", "Viền, tên, HP & khoảng cách", false, Color3.fromRGB(235, 130, 50), function(on)
 	State.EspEnabled = on
 	rebuildEsp()
-	setStatus(on and "ESP đang hoạt động" or "Đã tắt ESP")
+	setStatus(on and "ESP đang bật" or "Đã tắt ESP")
 end)
 
-addToggleRow(effectsPage, "Slash Effect GUI", "Tia chém đa lớp khi mục tiêu nhận sát thương", false, Color3.fromRGB(235, 65, 115), function(on)
+addToggle("Slash Effect GUI", "Tia chém khi nhận sát thương", false, Color3.fromRGB(235, 65, 115), function(on)
 	State.SlashEnabled = on
 	setStatus(on and "Slash Effect đang bật" or "Đã tắt Slash Effect")
 end)
 
-addToggleRow(effectsPage, "Intelligent Target Switch", "Đổi mục tiêu sau 20s không sát thương (bỏ qua 45s)", true, Color3.fromRGB(90, 165, 255), function(on)
+addToggle("Intelligent AI (20s/45s)", "Đổi mục tiêu sau 20s không sát thương", true, Color3.fromRGB(90, 165, 255), function(on)
 	State.IntelligentMode = on
 	setStatus(on and "Intelligent AI đang bật" or "Đã tắt Intelligent AI")
 end)
 
-local infoCard = Instance.new("TextLabel")
-infoCard.Size = UDim2.new(1, -8, 0, 130)
-infoCard.BackgroundColor3 = Color3.fromRGB(24, 27, 44)
-infoCard.TextColor3 = Color3.fromRGB(195, 206, 244)
-infoCard.TextXAlignment = Enum.TextXAlignment.Left
-infoCard.TextYAlignment = Enum.TextYAlignment.Top
-infoCard.Font = Enum.Font.Gotham
-infoCard.TextSize = 13
-infoCard.Text = string.format(
-	"  Source ID: %s\n  Ngưỡng bay né: %.0f%% HP -> %.0f%% HP\n  Độ cao giữ vị trí: %d studs\n  Stale timeout: %ds | Ignore: %ds\n  Phím ẩn/hiện GUI: RightShift",
-	Config.SourceId,
-	Config.SurvivalTriggerHp * 100,
-	Config.SurvivalResumeHp * 100,
-	Config.SurvivalAltitude,
-	Config.StaleTargetTimeout,
-	Config.IgnoreTargetDuration
-)
-infoCard.Parent = configPage
-Instance.new("UICorner", infoCard).CornerRadius = UDim.new(0, 12)
-
 -- =====================================================================
--- 10. ĐIỀU KHIỂN THU GỌN, PHÍM TẮT & RESPAWN
+-- 6. THU GỌN, PHÍM TẮT & VÒNG LẶP
 -- =====================================================================
 collapseBtn.MouseButton1Click:Connect(function()
 	State.Collapsed = not State.Collapsed
-	sidebar.Visible = not State.Collapsed
-	contentArea.Visible = not State.Collapsed
-	collapseBtn.Text = State.Collapsed and "Mở rộng" or "Thu gọn"
-	mainFrame.Size = State.Collapsed and UDim2.fromOffset(700, 74) or UDim2.fromOffset(700, 470)
+	body.Visible = not State.Collapsed
+	collapseBtn.Text = State.Collapsed and "Mở" or "Thu gọn"
+	mainFrame.Size = State.Collapsed
+		and UDim2.fromOffset(Config.BaseSize.X, 56)
+		or UDim2.fromOffset(Config.BaseSize.X, Config.BaseSize.Y)
 end)
 
-ConnectionManager:Track("InputToggle", UserInputService.InputBegan:Connect(function(input, processed)
+trackConn("InputToggle", UserInputService.InputBegan:Connect(function(input, processed)
 	if processed then return end
 	if input.KeyCode == Config.ToggleKey then
 		State.HubVisible = not State.HubVisible
@@ -705,24 +457,18 @@ ConnectionManager:Track("InputToggle", UserInputService.InputBegan:Connect(funct
 	end
 end))
 
-ConnectionManager:Track("RespawnReset", player.CharacterAdded:Connect(function()
-	State.SurvivalHovering = false
-	State.HoverAnchor = nil
-	if State.EspEnabled then
-		task.wait(0.4)
-		rebuildEsp()
-	end
-end))
-
--- =====================================================================
--- 11. VÒNG LẶP CHÍNH (GRADIENT, HP, AUTO SURVIVAL, AI, ESP)
--- =====================================================================
 local lastEspTick = 0
 local gradAngle = 0
 
-ConnectionManager:Track("MainLoop", RunService.RenderStepped:Connect(function(dt)
+trackConn("MainLoop", RunService.RenderStepped:Connect(function(dt)
+	-- Tự co theo viewport để không bao giờ tràn màn hình
+	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local scaleX = (vp.X - 32) / Config.BaseSize.X
+	local scaleY = (vp.Y - 32) / (State.Collapsed and 56 or Config.BaseSize.Y)
+	uiScale.Scale = math.clamp(math.min(scaleX, scaleY, 1), 0.65, 1)
+
 	gradAngle = (gradAngle + dt * 45) % 360
-	borderGrad.Rotation = gradAngle
+	strokeGrad.Rotation = gradAngle
 
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -750,18 +496,15 @@ ConnectionManager:Track("MainLoop", RunService.RenderStepped:Connect(function(dt
 			end
 
 			if State.SurvivalHovering then
-				local targetPos = Vector3.new(root.Position.X, Config.SurvivalAltitude, root.Position.Z)
-				if not State.HoverAnchor then
-					State.HoverAnchor = targetPos
-				end
-				local currentPos = root.Position
-				local nextPos = currentPos:Lerp(
-					Vector3.new(State.HoverAnchor.X, Config.SurvivalAltitude, State.HoverAnchor.Z),
+				local anchor = State.HoverAnchor or Vector3.new(root.Position.X, Config.SurvivalAltitude, root.Position.Z)
+				State.HoverAnchor = anchor
+				local nextPos = root.Position:Lerp(
+					Vector3.new(anchor.X, Config.SurvivalAltitude, anchor.Z),
 					math.clamp(dt * Config.SurvivalLerpSpeed, 0, 1)
 				)
 				root.AssemblyLinearVelocity = Vector3.zero
 				root.CFrame = CFrame.new(nextPos)
-				setStatus(string.format("Auto Survival giữ độ cao %.0f studs", nextPos.Y))
+				setStatus(string.format("Auto Survival giữ %.0f studs", nextPos.Y))
 			end
 		end
 	end
@@ -772,7 +515,6 @@ ConnectionManager:Track("MainLoop", RunService.RenderStepped:Connect(function(dt
 			State.LastDamageTime = os.clock()
 		elseif (os.clock() - State.LastDamageTime) >= Config.StaleTargetTimeout then
 			State.IgnoredTargets[State.CurrentTarget] = os.clock() + Config.IgnoreTargetDuration
-			pushToast("Intelligent AI", "Đổi mục tiêu (20s không sát thương).", Color3.fromRGB(90, 165, 255))
 			State.CurrentTarget = pickNextTarget()
 			State.LastDamageTime = os.clock()
 		end
@@ -783,22 +525,3 @@ ConnectionManager:Track("MainLoop", RunService.RenderStepped:Connect(function(dt
 		rebuildEsp()
 	end
 end))
-
--- =====================================================================
--- 12. CHẠY LOADING HOÀN TẤT & MỞ HUB
--- =====================================================================
-task.spawn(function()
-	local steps = {
-		{ 0.35, "Đang kiểm tra NyrisBridge nội bộ..." },
-		{ 0.72, "Đang dựng Sidebar & ESP layers..." },
-		{ 1.00, "Hoàn tất!" },
-	}
-	for _, s in ipairs(steps) do
-		loaderStatus.Text = s[2]
-		TweenService:Create(loaderBarFill, TweenInfo.new(0.28), { Size = UDim2.fromScale(s[1], 1) }):Play()
-		task.wait(0.32)
-	end
-	loaderFrame:Destroy()
-	mainFrame.Visible = true
-	pushToast("Nyris Hub", "Đã tải xong bản đầy đủ.", Color3.fromRGB(0, 210, 185))
-end)
