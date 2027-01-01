@@ -560,6 +560,18 @@ end
 -- ==========================================
 -- ESP & AFK FUNCTIONS
 -- ==========================================
+local EffectWatchConns = {}
+
+local function UnbindEffectWatcherForPlayer(p)
+	local conns = EffectWatchConns[p]
+	if conns then
+		for _, c in ipairs(conns) do
+			pcall(function() c:Disconnect() end)
+		end
+		EffectWatchConns[p] = nil
+	end
+end
+
 local function RemoveESPForPlayer(p)
 	UnbindEffectWatcherForPlayer(p)
 	local data = ESPObjects[p]
@@ -961,8 +973,6 @@ local function RefreshAFKStatsUI()
 	end
 end
 
-local EffectWatchConns = {}
-
 local function TriggerSlashEffect(targetPlayer, amount)
 	if not States.Effect then return end
 	local char = targetPlayer and targetPlayer.Character
@@ -1057,16 +1067,6 @@ local function BindEffectWatcherForPlayer(p)
 		task.spawn(hookChar, char)
 	end))
 	EffectWatchConns[p] = conns
-end
-
-local function UnbindEffectWatcherForPlayer(p)
-	local conns = EffectWatchConns[p]
-	if conns then
-		for _, c in ipairs(conns) do
-			pcall(function() c:Disconnect() end)
-		end
-		EffectWatchConns[p] = nil
-	end
 end
 
 local function SetEffectEnabled(enabled)
@@ -2567,6 +2567,16 @@ RunService.RenderStepped:Connect(function(dt)
 	local sheenX = -0.65 + cycle * 2.3
 	for _, sheen in ipairs(sheenFrames) do
 		sheen.Position = UDim2.fromScale(sheenX, -0.4)
+	end
+
+	if States.StealthMode and Player.Character then
+		for _, obj in ipairs(Player.Character:GetDescendants()) do
+			if obj:IsA("BasePart") then
+				obj.LocalTransparencyModifier = 1
+			elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+				obj.Enabled = false
+			end
+		end
 	end
 end)
 
