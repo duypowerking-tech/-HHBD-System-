@@ -555,7 +555,7 @@ local function SetStatsGuiVisible(visible)
 end
 
 -- ==========================================
--- ESP & AFK FUNCTIONS
+-- ESP V2 PRO (HP BAR + BEAM TRACER + DISTANCE SCALE)
 -- ==========================================
 local function RemoveESPForPlayer(p)
 	local data = ESPObjects[p]
@@ -563,6 +563,8 @@ local function RemoveESPForPlayer(p)
 		if data.Highlight then data.Highlight:Destroy() end
 		if data.Billboard then data.Billboard:Destroy() end
 		if data.Box then data.Box:Destroy() end
+		if data.Beam then data.Beam:Destroy() end
+		if data.Att1 then data.Att1:Destroy() end
 		ESPObjects[p] = nil
 	end
 end
@@ -582,7 +584,7 @@ local function ApplyESPForPlayer(p)
 	local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
 	local root = char:FindFirstChild("HumanoidRootPart")
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not head or not hum or hum.Health <= 0 then
+	if not head or not root or not hum or hum.Health <= 0 then
 		RemoveESPForPlayer(p)
 		return
 	end
@@ -595,70 +597,150 @@ local function ApplyESPForPlayer(p)
 
 		local highlight = Instance.new("Highlight")
 		highlight.Name = "HHBD_ESP_Highlight"
-		highlight.FillTransparency = 0.65
-		highlight.OutlineTransparency = 0.05
 		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		highlight.Adornee = char
 		highlight.Parent = char
 
 		local box = Instance.new("SelectionBox")
 		box.Name = "HHBD_Pinned_Hitbox"
-		box.LineThickness = 0.08
-		box.SurfaceTransparency = 0.78
-		box.Adornee = root or char
+		box.LineThickness = 0.06
+		box.SurfaceTransparency = 0.82
+		box.Adornee = root
 		box.Parent = char
 
 		local billboard = Instance.new("BillboardGui")
 		billboard.Name = "HHBD_ESP_Tag"
-		billboard.Size = UDim2.fromOffset(145, 44)
-		billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+		billboard.Size = UDim2.fromOffset(130, 38)
+		billboard.StudsOffset = Vector3.new(0, 3.3, 0)
 		billboard.AlwaysOnTop = true
+		billboard.MaxDistance = 1200
 		billboard.Adornee = head
 		billboard.Parent = head
 
+		local bg = Instance.new("Frame")
+		bg.Size = UDim2.fromScale(1, 1)
+		bg.BackgroundColor3 = Color3.fromRGB(10, 14, 22)
+		bg.BackgroundTransparency = 0.35
+		bg.BorderSizePixel = 0
+		bg.Parent = billboard
+		Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 6)
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = 1.2
+		stroke.Parent = bg
+
 		local label = Instance.new("TextLabel")
-		label.Size = UDim2.fromScale(1, 1)
+		label.Size = UDim2.new(1, -6, 0, 22)
+		label.Position = UDim2.fromOffset(3, 2)
 		label.BackgroundTransparency = 1
-		label.TextStrokeTransparency = 0.25
-		label.TextSize = 12
+		label.TextStrokeTransparency = 0.3
+		label.TextSize = 11
 		label.Font = Enum.Font.GothamBold
-		label.Text = p.Name
-		label.Parent = billboard
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.Parent = bg
+
+		local hpBg = Instance.new("Frame")
+		hpBg.Size = UDim2.new(1, -10, 0, 5)
+		hpBg.Position = UDim2.new(0, 5, 1, -8)
+		hpBg.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+		hpBg.BorderSizePixel = 0
+		hpBg.Parent = bg
+		Instance.new("UICorner", hpBg).CornerRadius = UDim.new(1, 0)
+
+		local hpFill = Instance.new("Frame")
+		hpFill.Size = UDim2.fromScale(1, 1)
+		hpFill.BackgroundColor3 = COLORS.Green
+		hpFill.BorderSizePixel = 0
+		hpFill.Parent = hpBg
+		Instance.new("UICorner", hpFill).CornerRadius = UDim.new(1, 0)
+
+		local att1 = Instance.new("Attachment")
+		att1.Name = "HHBD_TargetAtt"
+		att1.Parent = root
+
+		local beam = Instance.new("Beam")
+		beam.Name = "HHBD_TargetBeam"
+		beam.Attachment1 = att1
+		beam.FaceCamera = true
+		beam.Width0 = 0.14
+		beam.Width1 = 0.14
+		beam.Transparency = NumberSequence.new(0.25)
+		beam.Parent = char
 
 		existing = {
 			Highlight = highlight,
 			Billboard = billboard,
+			Bg = bg,
+			Stroke = stroke,
 			TextLabel = label,
-			Box = box
+			HpFill = hpFill,
+			Box = box,
+			Beam = beam,
+			Att1 = att1
 		}
 		ESPObjects[p] = existing
 	end
 
+	local myRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+	local dist = myRoot and math.floor((root.Position - myRoot.Position).Magnitude) or 0
+	local hpRatio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+
 	if isPinned then
-		existing.Highlight.FillColor = Color3.fromRGB(255, 35, 55)
-		existing.Highlight.OutlineColor = Color3.fromRGB(255, 110, 120)
-		existing.Highlight.FillTransparency = 0.45
+		existing.Billboard.Size = UDim2.fromOffset(150, 42)
+		existing.Bg.BackgroundTransparency = 0.2
+	elseif dist > 150 then
+		existing.Billboard.Size = UDim2.fromOffset(92, 26)
+		existing.Bg.BackgroundTransparency = 0.55
+	else
+		existing.Billboard.Size = UDim2.fromOffset(124, 34)
+		existing.Bg.BackgroundTransparency = 0.35
+	end
+
+	existing.HpFill.Size = UDim2.fromScale(hpRatio, 1)
+	existing.HpFill.BackgroundColor3 = Color3.fromRGB(255 * (1 - hpRatio), 230 * hpRatio, 65)
+
+	if isPinned then
+		local pinColor = Color3.fromRGB(255, 45, 70)
+		existing.Highlight.FillColor = pinColor
+		existing.Highlight.OutlineColor = Color3.fromRGB(255, 160, 170)
+		existing.Highlight.FillTransparency = 0.38
+		existing.Stroke.Color = pinColor
 		existing.Box.Visible = true
-		existing.Box.Color3 = Color3.fromRGB(255, 35, 55)
-		existing.Box.SurfaceColor3 = Color3.fromRGB(255, 35, 55)
-		existing.TextLabel.TextColor3 = Color3.fromRGB(255, 85, 95)
+		existing.Box.Color3 = pinColor
+		existing.Box.SurfaceColor3 = pinColor
+		existing.TextLabel.TextColor3 = Color3.fromRGB(255, 110, 120)
+
+		if myRoot then
+			local myAtt = myRoot:FindFirstChild("HHBD_MyAtt")
+			if not myAtt then
+				myAtt = Instance.new("Attachment")
+				myAtt.Name = "HHBD_MyAtt"
+				myAtt.Parent = myRoot
+			end
+			existing.Beam.Attachment0 = myAtt
+			existing.Beam.Color = ColorSequence.new(COLORS.Neon, pinColor)
+			existing.Beam.Enabled = true
+		else
+			existing.Beam.Enabled = false
+		end
 	else
 		existing.Highlight.FillColor = COLORS.Neon
 		existing.Highlight.OutlineColor = COLORS.White
-		existing.Highlight.FillTransparency = 0.75
+		existing.Highlight.FillTransparency = 0.78
+		existing.Stroke.Color = COLORS.Neon
 		existing.Box.Visible = false
-		existing.TextLabel.TextColor3 = COLORS.Neon
+		existing.Beam.Enabled = false
+		existing.TextLabel.TextColor3 = COLORS.White
 	end
 
-	local myRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
-	local distText = ""
-	if myRoot then
-		local dist = math.floor((head.Position - myRoot.Position).Magnitude)
-		distText = string.format(" [%dm]", dist)
+	local pinTag = isPinned and (States.ManualTarget and "[LOCK] " or "[GHIM] ") or ""
+	if not isPinned and dist > 150 then
+		existing.TextLabel.Text = string.format("%s [%dm]", p.Name, dist)
+	else
+		existing.TextLabel.Text = string.format("%s%s [%dm] %d%%", pinTag, p.Name, dist, math.floor(hpRatio * 100))
 	end
-	local pinTag = isPinned and (States.ManualTarget and " [LOCK]" or " [GHIM]") or ""
-	existing.TextLabel.Text = string.format("%s%s%s\nHP: %d/%d", p.Name, pinTag, distText, math.floor(hum.Health), math.floor(hum.MaxHealth))
 end
+
 
 local function SetAntiAFK(enabled)
 	if IdledConn then
@@ -2271,7 +2353,6 @@ RunService.Heartbeat:Connect(function(dt)
 
 	if distToTarget > Settings.EngageDistance then
 		if not States.Pathfinder then
-			-- Chế độ đơn giản: bay thẳng tới mục tiêu, không tính path hay né đường.
 			PathRequestId += 1
 			PathComputing = false
 			table.clear(Waypoints)
@@ -2284,17 +2365,14 @@ RunService.Heartbeat:Connect(function(dt)
 			if lead.Magnitude > Settings.MaxTargetLeadDistance then
 				lead = lead.Unit * Settings.MaxTargetLeadDistance
 			end
-			local directGoal = targetRoot.Position + lead
-				+ Vector3.new(0, Settings.Height, 0)
-
+			local directGoal = targetRoot.Position + lead + Vector3.new(0, Settings.Height, 0)
 			MoveTowards(root, directGoal, dt, targetRoot.Position, Settings.FlySpeed, true)
-			Status.Text = "● BRAINDEAD FLY"
+			Status.Text = "● DIRECT FLY"
 			Status.TextColor3 = COLORS.Amber
 			LastRootPos = root.Position
 			return
 		end
 
-		-- Dự đoán nhẹ vị trí target theo vận tốc, có giới hạn để tránh goal nhảy quá xa.
 		local targetVelocity = targetRoot.AssemblyLinearVelocity
 		local lead = targetVelocity * Settings.TargetPredictionTime
 		if lead.Magnitude > Settings.MaxTargetLeadDistance then
@@ -2302,158 +2380,107 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 		local predictedGoal = targetRoot.Position + lead
 
-		-- Chỉ yêu cầu path mới khi đủ thời gian và goal đã lệch đáng kể.
-		local goalMoved = (not LastPathGoalPos)
-			or ((predictedGoal - LastPathGoalPos).Magnitude > Settings.PathGoalDeadband)
+		if HasClearLine(root.Position + Vector3.new(0, 1.5, 0), predictedGoal + Vector3.new(0, 1.5, 0), targetChar) then
+			table.clear(Waypoints)
+			WaypointIndex = 1
+			ResetEscapeState()
+			ResetEvadeState()
+			MoveTowards(root, predictedGoal + Vector3.new(0, Settings.Height, 0), dt, targetRoot.Position, Settings.ApproachSpeed, true)
+			Status.Text = "● LINE OF SIGHT"
+			Status.TextColor3 = COLORS.Green
+			LastRootPos = root.Position
+			return
+		end
+
+		local toTargetFlat = Vector3.new(predictedGoal.X - root.Position.X, 0, predictedGoal.Z - root.Position.Z)
+		if toTargetFlat.Magnitude < 0.1 then toTargetFlat = Vector3.new(0, 0, -1) end
+		toTargetFlat = toTargetFlat.Unit
+
+		local slowTriggered = false
+		if LastRootPos and dt > 0 then
+			local actualSpeed = (root.Position - LastRootPos).Magnitude / dt
+			local expectedSpeed = math.max(CurrentMoveSpeed, Settings.ApproachSpeed * 0.5)
+			if actualSpeed < expectedSpeed * Settings.SpeedRatioThreshold then
+				StallTimer += dt
+			else
+				StallTimer = math.max(0, StallTimer - dt * 2.5)
+			end
+			slowTriggered = (StallTimer >= 0.45)
+		end
+
+		local frontBlocked = ProbeFrontBlocked(root.Position, toTargetFlat, targetChar)
+		local indoor = IsEnclosedIndoor(root.Position, targetChar)
+
+		if indoor or slowTriggered or frontBlocked then
+			local params = BuildRaycastParams(targetChar)
+			local bestDir = nil
+			local bestScore = -math.huge
+
+			for i = 0, 23 do
+				local ang = (math.pi * 2 / 24) * i
+				local dir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+				local hit = workspace:Raycast(root.Position + Vector3.new(0, 1, 0), dir * 45, params)
+				local openDist = hit and hit.Distance or 45
+				if openDist > 8 then
+					local probeEnd = root.Position + dir * math.min(openDist - 2, 24)
+					local skyOpen = workspace:Raycast(probeEnd, Vector3.new(0, 35, 0), params) == nil
+					local targetAlign = dir:Dot(toTargetFlat) * 18
+					local score = openDist + (skyOpen and 40 or 0) + targetAlign
+					if score > bestScore then
+						bestScore = score
+						bestDir = dir
+					end
+				end
+			end
+
+			if bestDir then
+				StallTimer = 0
+				local yAdjust = indoor and -0.5 or 2.5
+				local steerGoal = root.Position + bestDir * 22 + Vector3.new(0, yAdjust, 0)
+				MoveTowards(root, steerGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 0.9, true)
+				Status.Text = indoor and "● SMART EXIT DOOR" or "● SMART AVOID"
+				Status.TextColor3 = COLORS.Amber
+				LastRootPos = root.Position
+				return
+			end
+		end
+
+		local goalMoved = (not LastPathGoalPos) or ((predictedGoal - LastPathGoalPos).Magnitude > Settings.PathGoalDeadband)
 		local pathMissing = (#Waypoints == 0 and not PathComputing)
-		if (now - LastPathComputeTime >= Settings.PathRepathInterval)
-			and (goalMoved or pathMissing) and not PathComputing then
+		if (now - LastPathComputeTime >= Settings.PathRepathInterval) and (goalMoved or pathMissing) and not PathComputing then
 			LastPathComputeTime = now
 			ComputeDetourPath(root.Position, predictedGoal, targetChar, false)
 		end
 
 		if #Waypoints == 0 then
-			if PathComputing then
-				-- Lần đầu chưa có waypoint: vẫn tiếp cận tạm trong lúc chờ path.
-				MoveTowards(root, predictedGoal + Vector3.new(0, Settings.Height, 0),
-					dt, targetRoot.Position, Settings.ApproachSpeed * 0.55, true)
-				Status.Text = "● PATH LOADING / APPROACH"
-			else
-				Status.Text = "● PATH NOT FOUND - RETRY"
-				Status.TextColor3 = COLORS.Amber
-			end
+			local params = BuildRaycastParams(targetChar)
+			local roofAbove = workspace:Raycast(root.Position, Vector3.new(0, 18, 0), params)
+			local climbHeight = roofAbove and 0 or 14
+			local fallbackGoal = root.Position + toTargetFlat * 24 + Vector3.new(0, climbHeight, 0)
+			MoveTowards(root, fallbackGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 0.85, true)
+			Status.Text = PathComputing and "● PATH COMPUTING" or "● SKY OVERRIDE"
+			Status.TextColor3 = COLORS.Neon
 			LastRootPos = root.Position
 			return
 		end
 
 		local wp = Waypoints[WaypointIndex]
-		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0))
-		if not navGoal then
-			LastRootPos = root.Position
-			return
-		end
-		if wp and wp.Action == Enum.PathWaypointAction.Jump then
-			navGoal += Vector3.new(0, 4.5, 0)
-		end
-
-		-- Bỏ qua các waypoint đã đi qua để tránh rung/đổi hướng liên tục.
-		while wp and (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints do
+		local navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height + 1.2, 0))
+		while wp and navGoal and (navGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and WaypointIndex < #Waypoints do
 			WaypointIndex += 1
 			wp = Waypoints[WaypointIndex]
-			navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height, 0)) or navGoal
+			navGoal = wp and (wp.Position + Vector3.new(0, Settings.Height + 1.2, 0)) or navGoal
 		end
 
-		local moveDir = navGoal - root.Position
-		local frontBlocked = ProbeFrontBlocked(root.Position, moveDir, targetChar)
-
-		-- Kiểm tra tốc độ thực tế < 40% tốc độ kỳ vọng
-		local slowTriggered = false
-		if LastRootPos and dt > 0 then
-			local actualSpeed = (root.Position - LastRootPos).Magnitude / dt
-			local expectedSpeed = math.max(CurrentMoveSpeed, Settings.ApproachSpeed * 0.65)
-			if actualSpeed < expectedSpeed * Settings.SpeedRatioThreshold then
-				StallTimer += dt
-			else
-				StallTimer = math.max(0, StallTimer - dt * 2)
-			end
-			if StallTimer >= Settings.StallTriggerTime then
-				slowTriggered = true
-			end
+		if navGoal then
+			MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
+			Status.Text = string.format("● PATH [%d/%d]", WaypointIndex, #Waypoints)
+			Status.TextColor3 = COLORS.Neon
 		end
-
-		-- Kích hoạt chế độ tìm cửa ra / quẹo path khi tốc độ < 40% hoặc bị chặn
-		if (slowTriggered or frontBlocked) and now >= EscapeUntilTime then
-			local indoor = IsEnclosedIndoor(root.Position, targetChar)
-			local exitGoal = indoor
-				and FindIndoorExitGoal(root.Position, targetRoot.Position, targetChar)
-				or (root.Position + (Vector3.new(moveDir.X, 0, moveDir.Z).Unit * Settings.DetourSearchRadius))
-			EscapeUntilTime = now + Settings.EscapeExitHoldTime
-			LastEscapePathTime = now
-			ComputeDetourPath(root.Position, exitGoal, targetChar, true)
-			Status.Text = indoor and "● EXIT HOUSE" or "● DETOUR PATH"
-			Status.TextColor3 = COLORS.Amber
-		end
-
-		-- Đang đi theo đường quẹo / thoát nhà
-		if now < EscapeUntilTime and #EscapeWaypoints > 0 then
-			if (now - LastEscapePathTime) >= Settings.EscapeRepathInterval and EscapeGoalPos then
-				LastEscapePathTime = now
-				ComputeDetourPath(root.Position, EscapeGoalPos, targetChar, true)
-			end
-
-			local eWp = EscapeWaypoints[EscapeIndex]
-			local eGoal = eWp and (eWp.Position + Vector3.new(0, Settings.Height * 0.6, 0)) or EscapeGoalPos
-			if eWp and eGoal and (eGoal - root.Position).Magnitude <= Settings.WaypointReachRadius and EscapeIndex < #EscapeWaypoints then
-				EscapeIndex += 1
-				eWp = EscapeWaypoints[EscapeIndex]
-				if eWp then eGoal = eWp.Position + Vector3.new(0, Settings.Height * 0.6, 0) end
-			end
-
-			if eGoal then
-				MoveTowards(root, eGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 1.12, true)
-				Status.Text = "● ESCAPE PATH"
-				Status.TextColor3 = COLORS.Amber
-				LastRootPos = root.Position
-				return
-			end
-		end
-
-		-- Né trượt trái/phải khóa hướng tới khi thông
-		if LockedEvadeDir == 0 and (frontBlocked or slowTriggered) then
-			LockedEvadeDir = ChooseBestEvadeDir(root.Position, moveDir, targetChar)
-			EvadeStartTime = now
-			EvadeClearTimer = 0
-			StallTimer = 0
-		end
-
-		if LockedEvadeDir ~= 0 then
-			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
-			if flatDir.Magnitude < 0.05 then flatDir = Vector3.new(0, 0, -1) end
-			flatDir = flatDir.Unit
-
-			local rightVec = flatDir:Cross(Vector3.new(0, 1, 0))
-			if rightVec.Magnitude < 0.05 then rightVec = Vector3.new(1, 0, 0) end
-			rightVec = rightVec.Unit
-
-			local stillBlocked = ProbeFrontBlocked(root.Position, flatDir, targetChar)
-			if not stillBlocked then
-				EvadeClearTimer += dt
-			else
-				EvadeClearTimer = 0
-			end
-
-			local elapsedEvade = now - EvadeStartTime
-			if EvadeClearTimer >= Settings.EvadeClearConfirmTime or elapsedEvade >= Settings.MaxEvadeDuration then
-				local prevDir = LockedEvadeDir
-				ResetEvadeState()
-				if (now - LastEvadeRepathTime) >= Settings.EvadeRepathCooldown then
-					LastEvadeRepathTime = now
-					LastPathComputeTime = now
-					ComputeDetourPath(root.Position, targetRoot.Position, targetChar, false)
-				end
-				if elapsedEvade >= Settings.MaxEvadeDuration then
-					LockedEvadeDir = -prevDir
-					EvadeStartTime = now
-				end
-			else
-				local slideGoal = root.Position
-					+ rightVec * (LockedEvadeDir * Settings.SidestepDistance * 1.4)
-					+ flatDir * (Settings.ApproachSpeed * Settings.EvadeSlideSpeed * 0.45)
-					+ Vector3.new(0, 1.5, 0)
-				MoveTowards(root, slideGoal, dt, targetRoot.Position, Settings.ApproachSpeed * 1.15, true)
-				Status.Text = string.format("● EVADE %s", LockedEvadeDir > 0 and "RIGHT" or "LEFT")
-				Status.TextColor3 = COLORS.Amber
-				LastRootPos = root.Position
-				return
-			end
-		end
-
-		MoveTowards(root, navGoal, dt, targetRoot.Position, Settings.ApproachSpeed, true)
-		Status.Text = "● PATH SMOOTH"
-		Status.TextColor3 = COLORS.Neon
 		LastRootPos = root.Position
 		return
 	end
+
 
 	ResetEvadeState()
 	ResetEscapeState()
